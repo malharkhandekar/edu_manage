@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import '../../services/user_services.dart';
+import '../../services/student_roll_service.dart';
 
 class EditStudentScreen extends StatefulWidget {
   final String id;
@@ -65,10 +65,11 @@ class _EditStudentScreenState extends State<EditStudentScreen> {
   Future<void> updateStudent() async {
     if (_isLoading) return;
 
-    if (nameController.text.trim().isEmpty || rollController.text.trim().isEmpty) {
+    final roll = StudentRollService.parseRoll(rollController.text);
+    if (nameController.text.trim().isEmpty || roll == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text("Name and Roll Number are required."),
+          content: Text("Enter a name and a valid positive whole-number roll."),
           backgroundColor: Colors.red,
         ),
       );
@@ -79,30 +80,33 @@ class _EditStudentScreenState extends State<EditStudentScreen> {
     Timer? pendingTimer;
 
     try {
-      final roll = rollController.text.trim();
-      final write = UserService.userCollection("students")
-          .doc(widget.id)
-          .update({
+      final targetClass = selectedClass;
+      final changes = <String, dynamic>{
         "name": nameController.text.trim(),
-        "roll": int.tryParse(roll) ?? roll,
         "parent": parentController.text.trim(),
         "phone": phoneController.text.trim(),
-        "class": selectedClass,
-      });
+      };
 
-      // Notify the user about a slow write without treating it as success.
+      // Notify the user about a slow online uniqueness check.
       pendingTimer = Timer(const Duration(seconds: 6), () {
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text("Sync pending. Waiting for Firebase confirmation."),
+            content: Text("Checking roll number with Firebase..."),
             backgroundColor: Colors.orange,
           ),
         );
       });
 
-      // Firestore may queue this write offline. Wait for acknowledgement.
-      await write;
+      // Validation + update use the same guard as Add Student.
+      await StudentRollService.editStudent(
+        studentId: widget.id,
+        originalClass: widget.student["class"]?.toString() ?? "",
+        originalRoll: widget.student["roll"],
+        targetClass: targetClass,
+        roll: roll,
+        changes: changes,
+      );
       if (!mounted) return;
 
       ScaffoldMessenger.of(context).hideCurrentSnackBar();
@@ -362,3 +366,4 @@ class _EditStudentScreenState extends State<EditStudentScreen> {
     );
   }
 }
+

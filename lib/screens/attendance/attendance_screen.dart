@@ -17,6 +17,32 @@ const _kRed     = Color(0xFFDC2626);
 const _kAmber   = Color(0xFFD97706);
 const _kWAGreen = Color(0xFF25D366);
 
+// Use current student details for display without rewriting attendance records.
+Map<String, dynamic> _currentAttendanceDetails(
+    QueryDocumentSnapshot doc, Map<String, Map<String, dynamic>> students) {
+  final record = Map<String, dynamic>.from(doc.data() as Map);
+  final student = students[record['studentId']?.toString()];
+  if (student != null) {
+    final name = student['name']?.toString().trim() ?? '';
+    if (name.isNotEmpty) record['studentName'] = name;
+    // Keep the original roll if a student moved to a different class.
+    if (student['class'] == record['class']) {
+      record['studentRoll'] = student['roll'] ?? record['studentRoll'];
+    }
+    record['parentPhone'] = student['phone']?.toString() ?? '';
+  } else {
+    // Keep the historic attendance for deleted students, not stale contact data.
+    record['parentPhone'] = '';
+  }
+  return record;
+}
+
+String _historyStudentId(QueryDocumentSnapshot doc) {
+  final data = doc.data() as Map;
+  final id = data['studentId']?.toString() ?? '';
+  return id.isEmpty ? doc.id : id;
+}
+
 class AttendanceScreen extends StatefulWidget {
   const AttendanceScreen({super.key});
   @override
@@ -26,6 +52,7 @@ class AttendanceScreen extends StatefulWidget {
 class _AttendanceScreenState extends State<AttendanceScreen>
     with SingleTickerProviderStateMixin {
   late TabController _tabController;
+  late final Stream<QuerySnapshot> _historyStudentsStream;
 
   String selectedClass   = "Class 1";
   String selectedSubject = "All";
@@ -60,6 +87,7 @@ class _AttendanceScreenState extends State<AttendanceScreen>
   void initState() {
     super.initState();
     _tabController = TabController(length: 3, vsync: this);
+    _historyStudentsStream = UserService.userCollection("students").snapshots();
   }
 
   @override
@@ -613,73 +641,73 @@ class _AttendanceScreenState extends State<AttendanceScreen>
   }
 
   // ── Generate + export History-tab PDF ──────────────────
-  Future<void> generateHistoryPDF(List<QueryDocumentSnapshot> docs,
+  Future<void> generateHistoryPDF(
+      List<Map<String, dynamic>> records, String historyClass,
       String dateStr, int p, int a, int l) async {
     try {
       final pdf = pw.Document();
-      pdf.addPage(pw.Page(
+      pdf.addPage(pw.MultiPage(
         pageFormat: PdfPageFormat.a4,
-        build: (ctx) => pw.Column(
-          crossAxisAlignment: pw.CrossAxisAlignment.start,
-          children: [
-            pw.Container(
-              padding: const pw.EdgeInsets.all(14),
-              decoration: pw.BoxDecoration(
-                  color: PdfColor.fromHex('#6C63FF'),
-                  borderRadius: pw.BorderRadius.circular(8)),
-              child: pw.Column(
-                  crossAxisAlignment: pw.CrossAxisAlignment.start,
-                  children: [
-                    pw.Text("Attendance History",
-                        style: pw.TextStyle(
-                            fontSize: 20,
-                            fontWeight: pw.FontWeight.bold,
-                            color: PdfColors.white)),
-                    pw.SizedBox(height: 4),
-                    pw.Text("$selectedClass  •  $dateStr",
-                        style: pw.TextStyle(
-                            color: PdfColor.fromInt(0xCCFFFFFF),
-                            fontSize: 11)),
-                  ]),
-            ),
-            pw.SizedBox(height: 16),
-            pw.TableHelper.fromTextArray(
-              headers: [
-                "#", "Name", "Subject", "Status", "Attendance %"
-              ],
-              data: docs.asMap().entries.map((e) {
-                final d = e.value.data() as Map<String, dynamic>;
-                return [
-                  (e.key + 1).toString(),
-                  d["studentName"] ?? "",
-                  d["subject"] ?? "-",
-                  d["status"] ?? "-",
-                  "${d["attendancePercentage"] ?? 0}%"
-                ];
-              }).toList(),
-              headerStyle:
-              pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 9),
-              cellStyle: const pw.TextStyle(fontSize: 9),
-              border: pw.TableBorder.all(
-                  color: PdfColors.grey300, width: 0.5),
-              headerDecoration: pw.BoxDecoration(
-                  color: PdfColor.fromHex('#EEEDFE')),
-            ),
-            pw.SizedBox(height: 16),
-            pw.Row(
-                mainAxisAlignment: pw.MainAxisAlignment.spaceAround,
+        build: (ctx) => [
+          pw.Container(
+            padding: const pw.EdgeInsets.all(14),
+            decoration: pw.BoxDecoration(
+                color: PdfColor.fromHex('#6C63FF'),
+                borderRadius: pw.BorderRadius.circular(8)),
+            child: pw.Column(
+                crossAxisAlignment: pw.CrossAxisAlignment.start,
                 children: [
-                  pw.Text("Present: $p"),
-                  pw.Text("Absent: $a"),
-                  pw.Text("Leave: $l"),
+                  pw.Text("Attendance History",
+                      style: pw.TextStyle(
+                          fontSize: 20,
+                          fontWeight: pw.FontWeight.bold,
+                          color: PdfColors.white)),
+                  pw.SizedBox(height: 4),
+                  pw.Text("$historyClass  •  $dateStr",
+                      style: pw.TextStyle(
+                          color: PdfColor.fromInt(0xCCFFFFFF),
+                          fontSize: 11)),
                 ]),
-          ],
-        ),
+          ),
+          pw.SizedBox(height: 16),
+          pw.TableHelper.fromTextArray(
+            headers: [
+              "#", "Name", "Roll", "Subject", "Status", "Attendance %"
+            ],
+            data: records.asMap().entries.map((e) {
+              final d = e.value;
+              return [
+                (e.key + 1).toString(),
+                (d["studentName"]?.toString().trim() ?? "").isEmpty
+                    ? "Unknown student" : d["studentName"].toString(),
+                d["studentRoll"]?.toString() ?? "-",
+                d["subject"] ?? "-",
+                d["status"] ?? "-",
+                "${(d["attendancePercentage"] as num? ?? 0).toInt()}%"
+              ];
+            }).toList(),
+            headerStyle:
+            pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 9),
+            cellStyle: const pw.TextStyle(fontSize: 9),
+            border: pw.TableBorder.all(
+                color: PdfColors.grey300, width: 0.5),
+            headerDecoration: pw.BoxDecoration(
+                color: PdfColor.fromHex('#EEEDFE')),
+          ),
+          pw.SizedBox(height: 16),
+          pw.Row(
+              mainAxisAlignment: pw.MainAxisAlignment.spaceAround,
+              children: [
+                pw.Text("Present: $p"),
+                pw.Text("Absent: $a"),
+                pw.Text("Leave: $l"),
+              ]),
+        ],
       ));
 
       await _showPdfOptions(
         pdf,
-        "history_${selectedClass}_$dateStr.pdf",
+        "history_${historyClass}_$dateStr.pdf",
       );
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -1040,203 +1068,226 @@ class _AttendanceScreenState extends State<AttendanceScreen>
               child: CircularProgressIndicator(color: _kAccent));
         }
 
-        final docs = List.of(snapshot.data!.docs)
-          ..sort((a, b) {
-            final rollA = int.tryParse(
-                ((a.data() as Map)["studentRoll"] ?? "").toString()) ?? 9999;
-            final rollB = int.tryParse(
-                ((b.data() as Map)["studentRoll"] ?? "").toString()) ?? 9999;
-            return rollA.compareTo(rollB);
-          });
+        return StreamBuilder<QuerySnapshot>(
+          stream: _historyStudentsStream,
+          builder: (context, studentSnap) {
+            if (studentSnap.hasError) {
+              return Center(child: Text("Unable to load student details: ${studentSnap.error}"));
+            }
+            if (!studentSnap.hasData) {
+              return const Center(
+                  child: CircularProgressIndicator(color: _kAccent));
+            }
 
-        final Map<String, List<QueryDocumentSnapshot>> byStudentId = {};
-        for (final doc in docs) {
-          final sid =
-              (doc.data() as Map)["studentId"] as String? ?? doc.id;
-          byStudentId.putIfAbsent(sid, () => []).add(doc);
-        }
-        final p = docs
-            .where((d) => (d.data() as Map)["status"] == "Present")
-            .length;
-        final a = docs
-            .where((d) => (d.data() as Map)["status"] == "Absent")
-            .length;
-        final l = docs
-            .where((d) => (d.data() as Map)["status"] == "Leave")
-            .length;
+            final students = <String, Map<String, dynamic>>{
+              for (final student in studentSnap.data!.docs)
+                student.id: Map<String, dynamic>.from(student.data() as Map),
+            };
+            final resolved = <String, Map<String, dynamic>>{
+              for (final doc in snapshot.data!.docs)
+                doc.id: _currentAttendanceDetails(doc, students),
+            };
+            final docs = List.of(snapshot.data!.docs)
+              ..sort((a, b) {
+                final rollA = int.tryParse(
+                    resolved[a.id]!["studentRoll"]?.toString() ?? "") ?? 9999;
+                final rollB = int.tryParse(
+                    resolved[b.id]!["studentRoll"]?.toString() ?? "") ?? 9999;
+                return rollA.compareTo(rollB);
+              });
 
-        return Column(children: [
-          if (docs.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-              child: Row(children: [
-                _statChip("Present", p, _kGreen, cardColor, borderColor),
-                const SizedBox(width: 6),
-                _statChip("Absent", a, _kRed, cardColor, borderColor),
-                const SizedBox(width: 6),
-                _statChip("Leave", l, _kAmber, cardColor, borderColor),
-              ]),
-            ),
+            final Map<String, List<QueryDocumentSnapshot>> byStudentId = {};
+            for (final doc in docs) {
+              final sid = _historyStudentId(doc);
+              byStudentId.putIfAbsent(sid, () => []).add(doc);
+            }
+            // Percentages match the selected date/subject records in both
+            // the History screen and the PDF (not an all-time statistic).
+            for (final doc in docs) {
+              final records = byStudentId[_historyStudentId(doc)]!;
+              final present = records.where((record) =>
+              (record.data() as Map)["status"] == "Present").length;
+              resolved[doc.id]!["attendancePercentage"] = records.isEmpty
+                  ? 0.0 : present / records.length * 100;
+            }
+            final p = docs
+                .where((d) => (d.data() as Map)["status"] == "Present")
+                .length;
+            final a = docs
+                .where((d) => (d.data() as Map)["status"] == "Absent")
+                .length;
+            final l = docs
+                .where((d) => (d.data() as Map)["status"] == "Leave")
+                .length;
 
-          Expanded(
-            child: docs.isEmpty
-                ? Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(20),
-                    decoration: BoxDecoration(
-                      color: _kAccent.withOpacity(0.08),
-                      shape: BoxShape.circle,
-                    ),
-                    child: Icon(Icons.history_rounded,
-                        size: 48, color: _kAccent.withOpacity(0.4)),
-                  ),
-                  const SizedBox(height: 16),
-                  Text("No records for this date",
-                      style:
-                      TextStyle(color: textTertiary, fontSize: 14)),
-                ],
-              ),
-            )
-                : ListView.builder(
-              padding: EdgeInsets.fromLTRB(
-                  16, 10, 16,
-                  MediaQuery.of(context).padding.bottom + 80),
-              itemCount: docs.length,
-              itemBuilder: (ctx, i) {
-                final doc    = docs[i];
-                final data   = doc.data() as Map<String, dynamic>;
-                final status = (data["status"] as String?) ?? "Present";
-                final sid    =
-                    data["studentId"] as String? ?? doc.id;
-                final allRecs = byStudentId[sid] ?? [doc];
-                final totalRecs   = allRecs.length;
-                final presentRecs = allRecs
-                    .where((d) =>
-                (d.data() as Map)["status"] == "Present")
-                    .length;
-                final double pct = totalRecs == 0
-                    ? 0
-                    : (presentRecs / totalRecs) * 100;
-                final color = _statusColor(status);
-                final name  = (data["studentName"] as String?) ?? "?";
-                final roll  = data["studentRoll"]?.toString() ?? "-";
-
-                return Container(
-                  margin: const EdgeInsets.only(bottom: 10),
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: cardColor,
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(
-                        color: color.withOpacity(0.2), width: 0.5),
-                  ),
+            return Column(children: [
+              if (docs.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
                   child: Row(children: [
-                    CircleAvatar(
-                      radius: 20,
-                      backgroundColor: color.withOpacity(0.12),
-                      child: Text(
-                        name[0].toUpperCase(),
-                        style: TextStyle(
-                            color: color,
-                            fontWeight: FontWeight.w700),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                        child: Column(
-                            crossAxisAlignment:
-                            CrossAxisAlignment.start,
-                            children: [
-                              Text(name,
-                                  style: TextStyle(
-                                      fontWeight: FontWeight.w700,
-                                      fontSize: 14,
-                                      color: textPrimary,
-                                      letterSpacing: -0.2)),
-                              const SizedBox(height: 2),
-                              Text(
-                                  "Roll: $roll  •  ${data["subject"] ?? "-"}",
-                                  style: TextStyle(
-                                      fontSize: 11,
-                                      color: textTertiary)),
-                              const SizedBox(height: 6),
-                              ClipRRect(
-                                borderRadius:
-                                BorderRadius.circular(4),
-                                child: LinearProgressIndicator(
-                                  value:
-                                  (pct / 100).clamp(0.0, 1.0),
-                                  minHeight: 5,
-                                  backgroundColor:
-                                  _kAccent.withOpacity(0.08),
-                                  valueColor:
-                                  AlwaysStoppedAnimation(
-                                      _pctColor(pct)),
-                                ),
-                              ),
-                              const SizedBox(height: 2),
-                              Text("${pct.toInt()}% overall",
-                                  style: TextStyle(
-                                      fontSize: 10,
-                                      color: _pctColor(pct),
-                                      fontWeight: FontWeight.w600)),
-                            ])),
-                    const SizedBox(width: 10),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 5),
-                      decoration: BoxDecoration(
-                        color: color.withOpacity(0.10),
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(
-                            color: color.withOpacity(0.3), width: 0.5),
-                      ),
-                      child: Text(status,
-                          style: TextStyle(
-                              color: color,
-                              fontWeight: FontWeight.w700,
-                              fontSize: 12)),
-                    ),
+                    _statChip("Present", p, _kGreen, cardColor, borderColor),
+                    const SizedBox(width: 6),
+                    _statChip("Absent", a, _kRed, cardColor, borderColor),
+                    const SizedBox(width: 6),
+                    _statChip("Leave", l, _kAmber, cardColor, borderColor),
                   ]),
-                );
-              },
-            ),
-          ),
+                ),
 
-          if (docs.isNotEmpty)
-            Container(
-              padding: EdgeInsets.fromLTRB(
-                  16, 10, 16,
-                  MediaQuery.of(context).padding.bottom + 16),
-              decoration: BoxDecoration(
-                color: cardColor,
-                border: Border(
-                    top: BorderSide(color: borderColor, width: 0.5)),
-              ),
-              child: SizedBox(
-                width: double.infinity,
-                height: 50,
-                child: ElevatedButton.icon(
-                  onPressed: () =>
-                      generateHistoryPDF(docs, selectedDateStr, p, a, l),
-                  icon: const Icon(Icons.picture_as_pdf_outlined),
-                  label: const Text("Export PDF Report",
-                      style: TextStyle(
-                          fontSize: 15, fontWeight: FontWeight.w700)),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: _kAccent,
-                    foregroundColor: Colors.white,
-                    elevation: 0,
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14)),
+              Expanded(
+                child: docs.isEmpty
+                    ? Center(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(20),
+                        decoration: BoxDecoration(
+                          color: _kAccent.withOpacity(0.08),
+                          shape: BoxShape.circle,
+                        ),
+                        child: Icon(Icons.history_rounded,
+                            size: 48, color: _kAccent.withOpacity(0.4)),
+                      ),
+                      const SizedBox(height: 16),
+                      Text("No records for this date",
+                          style:
+                          TextStyle(color: textTertiary, fontSize: 14)),
+                    ],
                   ),
+                )
+                    : ListView.builder(
+                  padding: EdgeInsets.fromLTRB(
+                      16, 10, 16,
+                      MediaQuery.of(context).padding.bottom + 80),
+                  itemCount: docs.length,
+                  itemBuilder: (ctx, i) {
+                    final doc    = docs[i];
+                    final data   = resolved[doc.id]!;
+                    final status = (data["status"] as String?) ?? "Present";
+                    final pct    = (data["attendancePercentage"] as num).toDouble();
+                    final color  = _statusColor(status);
+                    final rawName = data["studentName"]?.toString().trim() ?? "";
+                    final name   = rawName.isEmpty ? "Unknown student" : rawName;
+                    final roll   = data["studentRoll"]?.toString() ?? "-";
+
+                    return Container(
+                      margin: const EdgeInsets.only(bottom: 10),
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: cardColor,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                            color: color.withOpacity(0.2), width: 0.5),
+                      ),
+                      child: Row(children: [
+                        CircleAvatar(
+                          radius: 20,
+                          backgroundColor: color.withOpacity(0.12),
+                          child: Text(
+                            name[0].toUpperCase(),
+                            style: TextStyle(
+                                color: color,
+                                fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                            child: Column(
+                                crossAxisAlignment:
+                                CrossAxisAlignment.start,
+                                children: [
+                                  Text(name,
+                                      style: TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                          fontSize: 14,
+                                          color: textPrimary,
+                                          letterSpacing: -0.2)),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                      "Roll: $roll  •  ${data["subject"] ?? "-"}",
+                                      style: TextStyle(
+                                          fontSize: 11,
+                                          color: textTertiary)),
+                                  const SizedBox(height: 6),
+                                  ClipRRect(
+                                    borderRadius:
+                                    BorderRadius.circular(4),
+                                    child: LinearProgressIndicator(
+                                      value:
+                                      (pct / 100).clamp(0.0, 1.0),
+                                      minHeight: 5,
+                                      backgroundColor:
+                                      _kAccent.withOpacity(0.08),
+                                      valueColor:
+                                      AlwaysStoppedAnimation(
+                                          _pctColor(pct)),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text("${pct.toInt()}% selected",
+                                      style: TextStyle(
+                                          fontSize: 10,
+                                          color: _pctColor(pct),
+                                          fontWeight: FontWeight.w600)),
+                                ])),
+                        const SizedBox(width: 10),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 5),
+                          decoration: BoxDecoration(
+                            color: color.withOpacity(0.10),
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(
+                                color: color.withOpacity(0.3), width: 0.5),
+                          ),
+                          child: Text(status,
+                              style: TextStyle(
+                                  color: color,
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 12)),
+                        ),
+                      ]),
+                    );
+                  },
                 ),
               ),
-            ),
-        ]);
+
+              if (docs.isNotEmpty)
+                Container(
+                  padding: EdgeInsets.fromLTRB(
+                      16, 10, 16,
+                      MediaQuery.of(context).padding.bottom + 16),
+                  decoration: BoxDecoration(
+                    color: cardColor,
+                    border: Border(
+                        top: BorderSide(color: borderColor, width: 0.5)),
+                  ),
+                  child: SizedBox(
+                    width: double.infinity,
+                    height: 50,
+                    child: ElevatedButton.icon(
+                      onPressed: () =>
+                          generateHistoryPDF(
+                              docs.map((doc) => Map<String, dynamic>.of(
+                                  resolved[doc.id]!)).toList(),
+                              selectedClass, selectedDateStr, p, a, l),
+                      icon: const Icon(Icons.picture_as_pdf_outlined),
+                      label: const Text("Export PDF Report",
+                          style: TextStyle(
+                              fontSize: 15, fontWeight: FontWeight.w700)),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: _kAccent,
+                        foregroundColor: Colors.white,
+                        elevation: 0,
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14)),
+                      ),
+                    ),
+                  ),
+                ),
+            ]);
+          },
+        );
       },
     );
   }

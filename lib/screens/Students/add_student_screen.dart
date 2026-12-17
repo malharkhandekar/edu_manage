@@ -4,6 +4,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../services/user_services.dart';
+import '../../services/student_roll_service.dart';
 
 class AddStudentScreen extends StatefulWidget {
   const AddStudentScreen({super.key});
@@ -53,36 +54,6 @@ class _AddStudentScreenState extends State<AddStudentScreen> {
         subject, () => TextEditingController());
   }
 
-  // Highest roll in the class + 1, so a deleted number is never reused
-  // while a higher one exists.
-  int _nextRoll(QuerySnapshot data) {
-    var highest = 0;
-    for (final doc in data.docs) {
-      final map = doc.data() as Map<String, dynamic>;
-      final roll = int.tryParse('${map['roll']}') ?? 0;
-      if (roll > highest) highest = roll;
-    }
-    return highest + 1;
-  }
-
-  Future<int> generateRollNo(String studentClass) async {
-    final query = UserService.userCollection("students")
-        .where("class", isEqualTo: studentClass);
-    try {
-      final data = await query
-          .get(const GetOptions(source: Source.server))
-          .timeout(const Duration(seconds: 6));
-      return _nextRoll(data);
-    } catch (_) {
-      try {
-        final data = await query.get(const GetOptions(source: Source.cache));
-        return _nextRoll(data);
-      } catch (_) {
-        return DateTime.now().millisecondsSinceEpoch % 100000;
-      }
-    }
-  }
-
   int get totalFees =>
       subjectFees.values.fold(0, (a, b) => a + b);
   int get discount =>
@@ -124,21 +95,11 @@ class _AddStudentScreenState extends State<AddStudentScreen> {
     Timer? pendingTimer;
 
     try {
-      final rollNo = await generateRollNo(studentClass);
-      if (!mounted) return;
-      // A new unique ID every time, so no student can replace another.
-      final studentRef = UserService.userCollection("students").doc();
-      final studentId = studentRef.id;
-
-      final write = studentRef.set({
-        ...data,
-        "studentId": studentId,
-        "roll": rollNo,
-      });
       pendingTimer = Timer(const Duration(seconds: 6), () {
-        if (mounted) _snack("Sync pending. Waiting for Firebase confirmation.");
+        if (mounted) _snack("Waiting for Firebase to reserve a unique roll number.");
       });
-      await write;
+      // The service saves the student and the class counter atomically.
+      final rollNo = await StudentRollService.addStudent(data);
       pendingTimer.cancel();
       if (!mounted) return;
       ScaffoldMessenger.of(context).hideCurrentSnackBar();
@@ -154,7 +115,7 @@ class _AddStudentScreenState extends State<AddStudentScreen> {
             SizedBox(width: 10),
             Text("Success"),
           ]),
-          content: const Text("Student saved and synced successfully ✅"),
+          content: Text("Student saved and synced successfully ✅\nRoll Number: $rollNo"),
           actions: [
             ElevatedButton(
               onPressed: () => Navigator.of(ctx).pop(),
@@ -170,7 +131,8 @@ class _AddStudentScreenState extends State<AddStudentScreen> {
 
     } catch (e) {
       if (!mounted) return;
-      _snack("Error: $e");
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      _snack("Student not saved: $e");
     } finally {
       pendingTimer?.cancel();
       if (mounted) setState(() => loading = false);
@@ -720,3 +682,4 @@ class _AddStudentScreenState extends State<AddStudentScreen> {
     );
   }
 }
+

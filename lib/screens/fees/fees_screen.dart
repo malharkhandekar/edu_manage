@@ -29,6 +29,82 @@ const _cBlue    = Color(0xFF2563EB);
 const _cWAGreen = Color(0xFF25D366);
 
 // ════════════════════════════════════════════════════════════
+// Course fees are one-time fees; month/year select payment history only.
+int _feeInt(dynamic value) => value is num
+    ? value.toInt()
+    : int.tryParse(value?.toString() ?? '') ?? 0;
+
+int _nonNegative(int value) => value < 0 ? 0 : value;
+
+Map<String, int> _subjectFeeMap(Map<String, dynamic> student) {
+  final raw = student['subjectFees'];
+  if (raw is! Map) return <String, int>{};
+  return raw.map<String, int>((key, value) =>
+      MapEntry(key.toString(), _nonNegative(_feeInt(value))));
+}
+
+List<String> _subjectList(Map<String, dynamic> student) =>
+    (student['subjects'] as List? ?? const [])
+        .map((value) => value.toString()).toList();
+
+int _netCourseFee(Map<String, dynamic> student) {
+  final gross = _subjectFeeMap(student).values.fold<int>(0, (a, b) => a + b);
+  return _nonNegative(student['fees'] == null
+      ? gross - _nonNegative(_feeInt(student['discount']))
+      : _feeInt(student['fees']));
+}
+
+int _recordPaid(Map<String, dynamic> record) =>
+    _nonNegative(_feeInt(record['paidAmount']));
+
+bool _recordInMonth(Map<String, dynamic> record, int month, int year) =>
+    _feeInt(record['month']) == month && _feeInt(record['year']) == year;
+
+String _courseStatus(int total, int paid) =>
+    paid >= total ? 'Paid' : paid > 0 ? 'Partial' : 'Unpaid';
+
+// Legacy records contain only a paid-subject list. Reconstruct a conservative
+// allocation, never assigning more money than the recorded installment.
+Map<String, int> _recordSubjectPayments(
+    Map<String, dynamic> record, Map<String, int> subjectFees) {
+  final result = <String, int>{};
+  var left = _recordPaid(record);
+  final raw = record['subjectPayments'];
+  if (raw is Map) {
+    for (final entry in raw.entries) {
+      final subject = entry.key.toString();
+      if (!subjectFees.containsKey(subject)) continue;
+      final amount = _nonNegative(_feeInt(entry.value));
+      final allocated = amount < left ? amount : left;
+      result[subject] = allocated;
+      left -= allocated;
+    }
+  } else {
+    for (final subject in (record['paidSubjects'] as List? ?? const [])
+        .map((value) => value.toString()).toSet()) {
+      final fee = subjectFees[subject] ?? 0;
+      final allocated = fee < left ? fee : left;
+      result[subject] = allocated;
+      left -= allocated;
+    }
+  }
+  return result;
+}
+
+Map<String, int> _allSubjectPayments(
+    Iterable<Map<String, dynamic>> records, Map<String, int> subjectFees) {
+  final result = <String, int>{};
+  for (final record in records) {
+    for (final entry in _recordSubjectPayments(record, subjectFees).entries) {
+      result.update(entry.key, (old) => old + entry.value,
+          ifAbsent: () => entry.value);
+    }
+  }
+  return result;
+}
+
+class _FeeLedgerChanged implements Exception {}
+
 class FeesScreen extends StatefulWidget {
   const FeesScreen({super.key});
   @override
@@ -42,6 +118,7 @@ class _FeesScreenState extends State<FeesScreen>
   int    _month = DateTime.now().month;
   int    _year  = DateTime.now().year;
   late   TabController _tabs;
+  final Set<String> _activePayments = <String>{};
 
   @override
   void initState() {
@@ -76,83 +153,217 @@ class _FeesScreenState extends State<FeesScreen>
       _isDark ? Colors.white30 : const Color(0xFF9CA3AF);
 
   // ── Firestore helpers ─────────────────────────────────────
-  Future<QueryDocumentSnapshot<Map<String,dynamic>>?> _feeDoc(
-      String sid) async {
-    final q = await UserService.userCollection('fees')
-        .where('studentId', isEqualTo: sid)
-        .where('month',     isEqualTo: _month)
-        .where('year',      isEqualTo: _year)
-        .limit(1)
-        .get();
-    return q.docs.isEmpty
-        ? null
-        : q.docs.first as QueryDocumentSnapshot<Map<String,dynamic>>;
+  // Both the payment ledger and the student's pending balance are changed in
+  // one transaction. A revision on the student detects concurrent additions
+  // to the ledger, including installments paid in another month.
+  Future<void> _mutateFees({
+    required String sid,
+    required int month,
+    required int year,
+    int? amount,
+    List<String> chosenSubjects = const [],
+    String? paymentId,
+    int? expectedUndoAmount,
+  }) async {
+    final uid = UserService.uid;
+    final students = UserService.userCollection('students')
+    as CollectionReference<Map<String, dynamic>>;
+    final fees = UserService.userCollection('fees')
+    as CollectionReference<Map<String, dynamic>>;
+    final studentRef = students.doc(sid);
+    // Existing auto-ID documents remain intact; the canonical document is
+    // used for new payments, so updated devices converge on one document.
+    final monthRef = fees.doc('${sid}_${year}_${month.toString().padLeft(2, '0')}');
+
+    for (var attempt = 0; attempt < 5; attempt++) {
+      final before = await studentRef.get(const GetOptions(source: Source.server));
+      if (!before.exists) throw Exception('Student no longer exists.');
+      final revision = _feeInt(before.data()?['feeRevision']);
+      final ledger = await fees.where('studentId', isEqualTo: sid)
+          .get(const GetOptions(source: Source.server));
+      final refs = <String, DocumentReference<Map<String, dynamic>>>{
+        for (final item in ledger.docs) item.id: item.reference,
+        monthRef.id: monthRef,
+      };
+
+      try {
+        await FirebaseFirestore.instance.runTransaction<void>((transaction) async {
+          final studentSnap = await transaction.get(studentRef);
+          if (!studentSnap.exists) throw Exception('Student no longer exists.');
+          final student = studentSnap.data()!;
+          if (_feeInt(student['feeRevision']) != revision) {
+            throw _FeeLedgerChanged();
+          }
+
+          // Read every known ledger document before writing anything.
+          final records = <String, Map<String, dynamic>>{};
+          for (final entry in refs.entries) {
+            final doc = await transaction.get(entry.value);
+            if (doc.exists) {
+              final data = doc.data()!;
+              if (data['studentId'] != sid) {
+                throw Exception('Payment record belongs to a different student.');
+              }
+              records[entry.key] = data;
+            }
+          }
+          final courseFee = _netCourseFee(student);
+          final coursePaid = records.values.fold<int>(
+              0, (total, record) => total + _recordPaid(record));
+          final selected = records.entries
+              .where((entry) => _recordInMonth(entry.value, month, year))
+              .toList();
+
+          if (amount == null) {
+            final undoAmount = selected.fold<int>(
+                0, (total, entry) => total + _recordPaid(entry.value));
+            if (undoAmount != expectedUndoAmount) {
+              throw Exception('Payments changed. Refresh and confirm Undo again.');
+            }
+            if (undoAmount == 0) return;
+            // Undo the selected month's installments, never other months.
+            for (final entry in selected) {
+              transaction.delete(refs[entry.key]!);
+            }
+            transaction.update(studentRef, {
+              'pendingFees': _nonNegative(courseFee - (coursePaid - undoAmount)),
+              'feeRevision': revision + 1,
+            });
+            return;
+          }
+
+          final priorMonth = records[monthRef.id] ?? <String, dynamic>{};
+          final paymentIds = List<String>.from(priorMonth['paymentIds'] ?? const []);
+          // A retry of the same confirmation cannot add money twice.
+          final paymentAmounts = Map<String, dynamic>.from(
+              priorMonth['paymentAmounts'] as Map? ?? const {});
+          if (paymentId != null && paymentIds.contains(paymentId)) {
+            if (_feeInt(paymentAmounts[paymentId]) != amount) {
+              throw Exception('Your previous payment was already saved. Reopen the form.');
+            }
+            return;
+          }
+
+          final pending = _nonNegative(courseFee - coursePaid);
+          if (amount <= 0 || amount > pending) {
+            throw Exception('Payment must be between ₹1 and ₹$pending. Refresh the balance.');
+          }
+          final subjectFees = _subjectFeeMap(student);
+          final validSubjects = _subjectList(student).toSet();
+          if (chosenSubjects.any((subject) => !validSubjects.contains(subject))) {
+            throw Exception('Student subjects changed. Reopen the payment form.');
+          }
+          final accumulated = _allSubjectPayments(records.values, subjectFees);
+          final monthAllocations = _recordSubjectPayments(priorMonth, subjectFees);
+          var left = amount;
+          // Allocate an installment only up to each selected subject's
+          // outstanding gross fee. A general installment stays unallocated.
+          for (final subject in chosenSubjects.toSet()) {
+            final due = _nonNegative((subjectFees[subject] ?? 0) -
+                (accumulated[subject] ?? 0));
+            final allocated = due < left ? due : left;
+            if (allocated > 0) {
+              monthAllocations.update(subject, (old) => old + allocated,
+                  ifAbsent: () => allocated);
+            }
+            left -= allocated;
+          }
+          final newCoursePaid = coursePaid + amount;
+          final status = _courseStatus(courseFee, newCoursePaid);
+          if (paymentId != null) {
+            paymentIds.add(paymentId);
+            paymentAmounts[paymentId] = amount;
+          }
+          transaction.set(monthRef, {
+            'studentId': sid,
+            'month': month,
+            'year': year,
+            'paidSubjects': monthAllocations.entries
+                .where((entry) => entry.value >= (subjectFees[entry.key] ?? 0))
+                .map((entry) => entry.key).toList(),
+            'subjectPayments': monthAllocations,
+            'paidAmount': _recordPaid(priorMonth) + amount,
+            'paymentIds': paymentIds,
+            'paymentAmounts': paymentAmounts,
+            'userId': uid,
+            'status': status,
+            'date': FieldValue.serverTimestamp(),
+          }, SetOptions(merge: true));
+          transaction.update(studentRef, {
+            'pendingFees': _nonNegative(courseFee - newCoursePaid),
+            'feeRevision': revision + 1,
+          });
+        });
+        return;
+      } on _FeeLedgerChanged {
+        // Refresh the query if another updated device created a new record.
+        if (attempt == 4) {
+          throw Exception('Payments are changing. Please try again.');
+        }
+      }
+    }
   }
 
-  Future<void> _pay({
-    required String sid,
-    required List<String> chosenSubjects,
-    required Map<String,int> subFees,
-    required int amount,
-    required int currPending,
-  }) async {
-    final totalFee = subFees.values.fold(0, (a, b) => a + b);
-    final doc      = await _feeDoc(sid);
-
-    if (doc != null) {
-      final prev   = List<String>.from(doc['paidSubjects'] ?? []);
-      final merged = <String>{...prev, ...chosenSubjects}.toList();
-      final prevPd = (doc['paidAmount'] as num?)?.toInt() ?? 0;
-      final newPd  = prevPd + amount;
-      await doc.reference.update({
-        'paidSubjects': merged,
-        'paidAmount':   newPd,
-        'status': newPd >= totalFee ? 'Paid' : 'Partial',
-        'date':   DateTime.now(),
-      });
-    } else {
-      await UserService.userCollection('fees').add({
-        'studentId':    sid,
-        'month':        _month,
-        'year':         _year,
-        'paidSubjects': chosenSubjects,
-        'paidAmount':   amount,
-        'userId':       UserService.uid,
-        'status': amount >= totalFee ? 'Paid' : 'Partial',
-        'date':   DateTime.now(),
-      });
-    }
-
-    await UserService.userCollection('students').doc(sid)
-        .update({'pendingFees': (currPending - amount).clamp(0, 999999)});
+  void _feeMessage(String message, {bool error = false}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(message),
+      backgroundColor: error ? _cRed : _cGreen,
+    ));
   }
 
   Future<void> _undo({
     required String sid,
-    required int paid,
-    required int currPending,
+    required int month,
+    required int year,
+    required int monthPaid,
   }) async {
-    final doc = await _feeDoc(sid);
-    if (doc == null) return;
-    await doc.reference.delete();
-    await UserService.userCollection('students').doc(sid)
-        .update({'pendingFees': currPending + paid});
+    if (monthPaid <= 0) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Undo payment?'),
+        content: Text('Remove ₹$monthPaid paid in ${_kMonths[month - 1]} $year? '
+            'Payments from other months will remain unchanged.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Undo')),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      await _mutateFees(sid: sid, month: month, year: year,
+          expectedUndoAmount: monthPaid);
+      _feeMessage('Payment undone and balance updated.');
+    } catch (e) {
+      _feeMessage('Undo failed: $e', error: true);
+    }
   }
 
   // ── Pay Bottom Sheet ──────────────────────────────────────
-  void _showPaySheet(BuildContext ctx, Map<String,dynamic> r) {
+  Future<void> _showPaySheet(BuildContext ctx, Map<String,dynamic> r) async {
     final isDark       = Theme.of(ctx).brightness == Brightness.dark;
     final sheetBg      = isDark ? const Color(0xFF1C1C2E) : Colors.white;
     final inputBg      = isDark
         ? _cGreen.withOpacity(0.08)
         : _cGreen.withOpacity(0.05);
     final sid          = r['id']           as String;
+    if (_activePayments.contains(sid)) {
+      _feeMessage('A payment for this student is already processing.', error: true);
+      return;
+    }
     final name         = r['name']         as String;
     final subjects     = r['subjects']     as List<String>;
-    final subFees      = r['subjectFees']  as Map<String,int>;
     final alreadyPaid  = r['paidSubjects'] as List<String>;
     final pending      = r['pendingFees']  as int;
-    final totalFee     = r['totalFee']     as int;
+    final totalFee     = r['finalFee']     as int;
+    final subjectDue   = r['subjectDue'] as Map<String, int>;
+    final month        = r['month'] as int;
+    final year         = r['year'] as int;
+    final paymentId    = UserService.userCollection('fees').doc().id;
     final unpaid       = subjects
         .where((s) => !alreadyPaid.contains(s)).toList();
 
@@ -161,13 +372,14 @@ class _FeesScreenState extends State<FeesScreen>
     final amtCtrl = TextEditingController(
         text: pending > 0 ? '$pending' : '');
 
-    showModalBottomSheet(
+    await showModalBottomSheet(
       context: ctx,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (_) => StatefulBuilder(builder: (bCtx, bSet) {
         final entered   = int.tryParse(amtCtrl.text) ?? 0;
-        final remaining = (pending - entered).clamp(0, 999999);
+        final remaining = _nonNegative(pending - entered);
+        final validAmount = entered > 0 && entered <= pending;
 
         return Padding(
           padding: EdgeInsets.only(
@@ -251,7 +463,7 @@ class _FeesScreenState extends State<FeesScreen>
                                           letterSpacing: -0.2)),
                                   const SizedBox(height: 3),
                                   Text(
-                                    '${_kMonths[_month-1]} $_year  ·  Total ₹$totalFee',
+                                    '${_kMonths[month - 1]} $year  ·  Course ₹$totalFee',
                                     style: TextStyle(
                                         fontSize: 11,
                                         color: isDark
@@ -305,16 +517,18 @@ class _FeesScreenState extends State<FeesScreen>
                             _sheetLabel('Select Subjects to Pay', isDark),
                             const SizedBox(height: 8),
                             ...unpaid.map((s) {
-                              final fee = subFees[s] ?? 0;
+                              final fee = subjectDue[s] ?? 0;
                               final sel = chosen.contains(s);
                               return GestureDetector(
-                                onTap: () => bSet(() {
+                                onTap: saving ? null : () => bSet(() {
                                   sel
                                       ? chosen.remove(s)
                                       : chosen.add(s);
                                   final auto = chosen.fold(
-                                      0, (a, x) => a + (subFees[x] ?? 0));
-                                  if (auto > 0) amtCtrl.text = '$auto';
+                                      0, (a, x) => a + (subjectDue[x] ?? 0));
+                                  final suggested = auto > pending ? pending : auto;
+                                  amtCtrl.text = chosen.isEmpty
+                                      ? '$pending' : '$suggested';
                                 }),
                                 child: Container(
                                   margin: const EdgeInsets.only(bottom: 8),
@@ -392,6 +606,7 @@ class _FeesScreenState extends State<FeesScreen>
                             ),
                             child: TextField(
                               controller: amtCtrl,
+                              enabled: !saving,
                               keyboardType: TextInputType.number,
                               inputFormatters: [
                                 FilteringTextInputFormatter.digitsOnly,
@@ -429,10 +644,12 @@ class _FeesScreenState extends State<FeesScreen>
                                 _infoChip(
                                     'Paying ₹$entered', _cGreen, isDark),
                                 _infoChip(
-                                    remaining == 0
+                                    entered > pending
+                                        ? 'Exceeds balance'
+                                        : remaining == 0
                                         ? 'Fully Cleared ✓'
                                         : 'Remaining ₹$remaining',
-                                    remaining == 0 ? _cGreen : _cAmber,
+                                    entered > pending ? _cRed : remaining == 0 ? _cGreen : _cAmber,
                                     isDark),
                               ],
                             ),
@@ -450,21 +667,31 @@ class _FeesScreenState extends State<FeesScreen>
                       width: double.infinity,
                       height: 52,
                       child: ElevatedButton(
-                        onPressed: (entered <= 0 || saving)
+                        onPressed: (!validAmount || saving)
                             ? null
                             : () async {
+                          if (saving || !_activePayments.add(sid)) return;
                           bSet(() => saving = true);
-                          await _pay(
-                            sid:            sid,
-                            chosenSubjects: List.of(chosen),
-                            subFees:        subFees,
-                            amount:         entered,
-                            currPending:    pending,
-                          );
-                          if (mounted) Navigator.pop(bCtx);
+                          try {
+                            await _mutateFees(
+                              sid: sid,
+                              month: month,
+                              year: year,
+                              chosenSubjects: List.of(chosen),
+                              amount: entered,
+                              paymentId: paymentId,
+                            );
+                            if (bCtx.mounted) Navigator.pop(bCtx);
+                            _feeMessage('Payment saved and balance updated.');
+                          } catch (e) {
+                            _feeMessage('Payment failed: $e', error: true);
+                            if (bCtx.mounted) bSet(() => saving = false);
+                          } finally {
+                            _activePayments.remove(sid);
+                          }
                         },
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: entered > 0
+                          backgroundColor: validAmount
                               ? _cAccent
                               : (isDark
                               ? Colors.white12
@@ -509,7 +736,7 @@ class _FeesScreenState extends State<FeesScreen>
     final totalOriginal  = rows.fold<int>(0, (a, r) => a + (r['totalFee']   as int));
     final totalDiscount  = rows.fold<int>(0, (a, r) => a + (r['discount']   as int));
     final totalFinal     = rows.fold<int>(0, (a, r) => a + (r['finalFee']   as int));
-    final totalCollected = rows.fold<int>(0, (a, r) => a + (r['paidAmount'] as int));
+    final totalCollected = rows.fold<int>(0, (a, r) => a + (r['monthPaidAmount'] as int));
     final totalRemaining = rows.fold<int>(0, (a, r) => a + (r['remaining']  as int));
 
     doc.addPage(pw.MultiPage(
@@ -533,7 +760,7 @@ class _FeesScreenState extends State<FeesScreen>
                           fontWeight: pw.FontWeight.bold,
                           color: PdfColors.white)),
                   pw.SizedBox(height: 4),
-                  pw.Text('$_cls  •  $mlabel $_year',
+                  pw.Text('$_cls  •  $mlabel $_year | Course balance',
                       style: pw.TextStyle(
                           color: PdfColor.fromInt(0xCCFFFFFF),
                           fontSize: 11)),
@@ -557,7 +784,7 @@ class _FeesScreenState extends State<FeesScreen>
           pw.SizedBox(width: 6),
           _pBox('Unpaid',    '$unp',               PdfColor.fromHex('#DC2626')),
           pw.SizedBox(width: 6),
-          _pBox('Collected', 'Rs.$totalCollected', PdfColor.fromHex('#6C63FF')),
+          _pBox('Month Paid', 'Rs.$totalCollected', PdfColor.fromHex('#6C63FF')),
           pw.SizedBox(width: 6),
           _pBox('Remaining', 'Rs.$totalRemaining', PdfColor.fromHex('#DC2626')),
         ]),
@@ -566,7 +793,7 @@ class _FeesScreenState extends State<FeesScreen>
         pw.TableHelper.fromTextArray(
           headers: [
             '#', 'Name', 'Roll', 'Orig. Fee', 'Discount',
-            'Final Fee', 'Paid', 'Remaining', 'Status',
+            'Final Fee', 'Course Paid', 'Remaining', 'Status',
           ],
           data: rows.asMap().entries.map((e) {
             final r = e.value;
@@ -623,7 +850,7 @@ class _FeesScreenState extends State<FeesScreen>
                   _footerCell('Total Discount', 'Rs.$totalDiscount',
                       color: PdfColor.fromHex('#D97706')),
                   _footerCell('Final Fees',     'Rs.$totalFinal'),
-                  _footerCell('Collected',      'Rs.$totalCollected',
+                  _footerCell('Month Paid',      'Rs.$totalCollected',
                       color: PdfColor.fromHex('#059669')),
                   _footerCell('Remaining',      'Rs.$totalRemaining',
                       color: PdfColor.fromHex('#DC2626')),
@@ -870,6 +1097,9 @@ class _FeesScreenState extends State<FeesScreen>
             .where('class', isEqualTo: _cls)
             .snapshots(),
         builder: (ctx, ss) {
+          if (ss.hasError) {
+            return Center(child: Text('Unable to load students: ${ss.error}'));
+          }
           if (!ss.hasData) {
             return const Center(child: CircularProgressIndicator(
                 color: _cAccent));
@@ -913,40 +1143,45 @@ class _FeesScreenState extends State<FeesScreen>
           }
 
           return StreamBuilder<QuerySnapshot>(
-            stream: UserService.userCollection('fees')
-                .where('month', isEqualTo: _month)
-                .where('year',  isEqualTo: _year)
-                .snapshots(),
+            stream: UserService.userCollection('fees').snapshots(),
             builder: (ctx, fs) {
+              if (fs.hasError) {
+                return Center(child: Text('Unable to load fees: ${fs.error}'));
+              }
               if (!fs.hasData) {
                 return const Center(child: CircularProgressIndicator(
                     color: _cAccent));
               }
 
-              final feeMap = <String, Map<String, dynamic>>{
-                for (final d in fs.data!.docs)
-                  (d['studentId'] as String):
-                  d.data() as Map<String, dynamic>,
-              };
+              final feeMap = <String, List<Map<String, dynamic>>>{};
+              for (final doc in fs.data!.docs) {
+                final record = Map<String, dynamic>.from(doc.data() as Map);
+                final sid = record['studentId']?.toString();
+                if (sid == null || sid.isEmpty) continue;
+                feeMap.putIfAbsent(sid, () => []).add(record);
+              }
 
               final rows = students.map((s) {
-                final sd       = s.data() as Map<String, dynamic>;
-                final sub      = List<String>.from(sd['subjects'] ?? []);
-                final sf       = (sd['subjectFees'] as Map?)
-                    ?.map((k, v) => MapEntry(
-                    k.toString(), (v as num).toInt())) ??
-                    <String, int>{};
-                final tot      = sf.values.fold(0, (a, b) => a + b);
-                final discount = (sd['discount'] as num?)?.toInt() ?? 0;
-                final finalFee = (sd['fees'] as num?)?.toInt() ?? tot;
-                final fd       = feeMap[s.id];
-                final ps       = fd != null
-                    ? List<String>.from(fd['paidSubjects'] ?? [])
-                    : <String>[];
-                final paid     = (fd?['paidAmount'] as num?)?.toInt() ?? 0;
-                final st       = fd?['status'] as String? ?? 'Unpaid';
-                final pend     = (sd['pendingFees'] as num?)?.toInt() ?? finalFee;
-                final remaining = (finalFee - paid).clamp(0, 999999);
+                final sd = Map<String, dynamic>.from(s.data() as Map);
+                final sub = _subjectList(sd);
+                final sf = _subjectFeeMap(sd);
+                final tot = sf.values.fold<int>(0, (a, b) => a + b);
+                final discount = _nonNegative(_feeInt(sd['discount']));
+                final finalFee = _netCourseFee(sd);
+                final records = feeMap[s.id] ?? const <Map<String, dynamic>>[];
+                final paid = records.fold<int>(0, (a, r) => a + _recordPaid(r));
+                final monthPaid = records
+                    .where((r) => _recordInMonth(r, _month, _year))
+                    .fold<int>(0, (a, r) => a + _recordPaid(r));
+                final pend = _nonNegative(finalFee - paid);
+                final st = _courseStatus(finalFee, paid);
+                final allocated = _allSubjectPayments(records, sf);
+                final subjectDue = <String, int>{
+                  for (final subject in sub)
+                    subject: pend == 0 ? 0 : _nonNegative(
+                        (sf[subject] ?? 0) - (allocated[subject] ?? 0)),
+                };
+                final ps = sub.where((subject) => subjectDue[subject] == 0).toList();
                 return {
                   'id':           s.id,
                   'name':         sd['name']?.toString() ?? '',
@@ -958,16 +1193,20 @@ class _FeesScreenState extends State<FeesScreen>
                   'finalFee':     finalFee,
                   'paidSubjects': ps,
                   'paidAmount':   paid,
+                  'monthPaidAmount': monthPaid,
+                  'month': _month,
+                  'year': _year,
+                  'subjectDue': subjectDue,
                   'status':       st,
                   'pendingFees':  pend,
-                  'remaining':    remaining,
+                  'remaining':    pend,
                 };
               }).toList();
 
               final paidN   = rows.where((r) => r['status'] == 'Paid').length;
               final partN   = rows.where((r) => r['status'] == 'Partial').length;
               final unpaidN = rows.where((r) => r['status'] == 'Unpaid').length;
-              final collN   = rows.fold<int>(0, (a, r) => a + (r['paidAmount'] as int));
+              final collN   = rows.fold<int>(0, (a, r) => a + (r['monthPaidAmount'] as int));
               final dueN    = rows.fold<int>(0, (a, r) => a + (r['pendingFees'] as int));
 
               return TabBarView(
@@ -988,8 +1227,9 @@ class _FeesScreenState extends State<FeesScreen>
                     onPay:   (r) => _showPaySheet(ctx, r),
                     onUndo:  (r) => _undo(
                       sid:         r['id']          as String,
-                      paid:        r['paidAmount']  as int,
-                      currPending: r['pendingFees'] as int,
+                      month:       r['month'] as int,
+                      year:        r['year'] as int,
+                      monthPaid:   r['monthPaidAmount'] as int,
                     ),
                   ),
                   _SummaryTab(
@@ -1109,7 +1349,7 @@ class _StudentTab extends StatelessWidget {
             _vDivider(),
             _statChip('$unpaidN',       'Unpaid',    _cRed),
             _vDivider(),
-            _statChip('₹$collN',        'Collected', _cAccent),
+            _statChip('₹$collN',        'Month Paid', _cAccent),
           ],
         ),
       ),
@@ -1119,6 +1359,7 @@ class _StudentTab extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
           itemCount: rows.length,
           itemBuilder: (ctx, i) => _FeeCard(
+            key: ValueKey(rows[i]['id']),
             row:      rows[i],
             card:     card,
             border:   border,
@@ -1166,6 +1407,7 @@ class _FeeCard extends StatefulWidget {
   final Future<void> Function() onUndo;
 
   const _FeeCard({
+    super.key,
     required this.row,
     required this.card,   required this.border,
     required this.textPri, required this.textSec,
@@ -1196,10 +1438,11 @@ class _FeeCardState extends State<_FeeCard> {
     final subs = r['subjects']     as List<String>;
     final sf   = r['subjectFees']  as Map<String,int>;
     final ps   = r['paidSubjects'] as List<String>;
-    final tot  = r['totalFee']     as int;
+    final tot  = r['finalFee']     as int;
     final paid = r['paidAmount']   as int;
     final pend = r['pendingFees']  as int;
     final done = st == 'Paid';
+    final monthPaid = r['monthPaidAmount'] as int;
     final sc   = _statusColor(st);
 
     return Container(
@@ -1259,7 +1502,7 @@ class _FeeCardState extends State<_FeeCard> {
                         _pill('₹$tot total', _cAccent,
                             _cAccent.withOpacity(0.10)),
                         if (paid > 0)
-                          _pill('₹$paid pd', _cGreen,
+                          _pill('₹$paid paid', _cGreen,
                               _cGreen.withOpacity(0.10)),
                         if (pend > 0)
                           _pill('₹$pend due', _cRed,
@@ -1322,12 +1565,16 @@ class _FeeCardState extends State<_FeeCard> {
                       const SizedBox(width: 6),
 
                       GestureDetector(
-                        onTap: () async {
+                        onTap: done && monthPaid == 0 ? null : () async {
+                          if (_busy) return;
                           HapticFeedback.lightImpact();
                           if (done) {
                             setState(() => _busy = true);
-                            await widget.onUndo();
-                            if (mounted) setState(() => _busy = false);
+                            try {
+                              await widget.onUndo();
+                            } finally {
+                              if (mounted) setState(() => _busy = false);
+                            }
                           } else {
                             widget.onPay();
                           }
@@ -1347,7 +1594,7 @@ class _FeeCardState extends State<_FeeCard> {
                                 : null,
                           ),
                           child: Text(
-                            done ? 'Undo' : 'Pay',
+                            done ? (monthPaid > 0 ? 'Undo' : 'Paid') : 'Pay',
                             style: TextStyle(
                                 fontSize: 12,
                                 fontWeight: FontWeight.w700,
@@ -1369,53 +1616,70 @@ class _FeeCardState extends State<_FeeCard> {
           Padding(
             padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
             child: Column(
-              children: subs.map((s) {
-                final fee  = sf[s] ?? 0;
-                final isPd = ps.contains(s);
-                return Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: Row(children: [
-                    Container(
-                      width: 22, height: 22,
-                      decoration: BoxDecoration(
-                        color: isPd
-                            ? _cGreen.withOpacity(0.12)
-                            : (widget.isDark
-                            ? Colors.white.withOpacity(0.05)
-                            : const Color(0xFFF3F4F6)),
-                        borderRadius: BorderRadius.circular(6),
+              children: [
+                ...subs.map((s) {
+                  final fee  = sf[s] ?? 0;
+                  final isPd = ps.contains(s);
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Row(children: [
+                      Container(
+                        width: 22, height: 22,
+                        decoration: BoxDecoration(
+                          color: isPd
+                              ? _cGreen.withOpacity(0.12)
+                              : (widget.isDark
+                              ? Colors.white.withOpacity(0.05)
+                              : const Color(0xFFF3F4F6)),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Icon(
+                          isPd
+                              ? Icons.check_rounded
+                              : Icons.remove_rounded,
+                          size: 13,
+                          color: isPd ? _cGreen : widget.textTert,
+                        ),
                       ),
-                      child: Icon(
-                        isPd
-                            ? Icons.check_rounded
-                            : Icons.remove_rounded,
-                        size: 13,
-                        color: isPd ? _cGreen : widget.textTert,
-                      ),
+                      const SizedBox(width: 10),
+                      Expanded(child: Text(s,
+                          style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w500,
+                              color: isPd
+                                  ? widget.textPri
+                                  : widget.textTert))),
+                      Text('₹$fee',
+                          style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 13,
+                              color: isPd ? _cGreen : widget.textTert)),
+                      const SizedBox(width: 8),
+                      _pill(
+                          isPd ? 'Paid' : 'Due',
+                          isPd ? _cGreen : _cRed,
+                          isPd
+                              ? _cGreen.withOpacity(0.10)
+                              : _cRed.withOpacity(0.10)),
+                    ]),
+                  );
+                }),
+                if (!done && monthPaid > 0)
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton(
+                      onPressed: _busy ? null : () async {
+                        setState(() => _busy = true);
+                        try {
+                          await widget.onUndo();
+                        } finally {
+                          if (mounted) setState(() => _busy = false);
+                        }
+                      },
+                      child: const Text('Undo selected month'),
                     ),
-                    const SizedBox(width: 10),
-                    Expanded(child: Text(s,
-                        style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w500,
-                            color: isPd
-                                ? widget.textPri
-                                : widget.textTert))),
-                    Text('₹$fee',
-                        style: TextStyle(
-                            fontWeight: FontWeight.w700,
-                            fontSize: 13,
-                            color: isPd ? _cGreen : widget.textTert)),
-                    const SizedBox(width: 8),
-                    _pill(
-                        isPd ? 'Paid' : 'Due',
-                        isPd ? _cGreen : _cRed,
-                        isPd
-                            ? _cGreen.withOpacity(0.10)
-                            : _cRed.withOpacity(0.10)),
-                  ]),
-                );
-              }).toList(),
+                  ),
+              ],
             ),
           ),
         ],
@@ -1494,7 +1758,7 @@ class _SummaryTabState extends State<_SummaryTab> {
           // ── Collected / Due banners ────────────────────
           Row(children: [
             Expanded(child: _bigBanner(
-                'COLLECTED', '₹${widget.collected}', _cAccent,
+                'MONTH PAID', '₹${widget.collected}', _cAccent,
                 Icons.check_circle_rounded)),
             const SizedBox(width: 10),
             Expanded(child: _bigBanner(
