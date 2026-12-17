@@ -1,0 +1,114 @@
+{
+  "project_info": {
+    "project_number": "833958010796",
+    "project_id": "edu-manage-9679c",
+    "storage_bucket": "edu-manage-9679c.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:833958010796:android:158a0f798393a0542da409",
+        "android_client_info": {
+          "package_name": "com.example.edu_manage"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "833958010796-5o8jmo40aea2nek2b1sr1ojriki3srv6.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.example.edu_manage",
+            "certificate_hash": "f9321210625df9226ea56accd0cdfd203d3a64c2"
+          }
+        },
+        {
+          "client_id": "833958010796-h63v3hcos05p4dnupsmk70s1bupvgjoq.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.example.edu_manage",
+            "certificate_hash": "cdf7d23c6ca8759411f7ef2d25591029752652f8"
+          }
+        },
+        {
+          "client_id": "833958010796-spe2cnge2uu0nsjlb47qq28436rbt6bf.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCoyJZEVSnA36CNvd1HhfKpAlhJYp6ZchY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "833958010796-spe2cnge2uu0nsjlb47qq28436rbt6bf.apps.googleusercontent.com",
+              "client_type": 3
+            },
+            {
+              "client_id": "833958010796-msh9mi979c9kle70db66fj05qj4aok4d.apps.googleusercontent.com",
+              "client_type": 2,
+              "ios_info": {
+                "bundle_id": "com.example.eduManage"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:833958010796:android:8b12014fb31546e32da409",
+        "android_client_info": {
+          "package_name": "com.krishnacoaching.edumanage"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "833958010796-m0j9tfucucbi9gtc9nlf3nji14ppt99j.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.krishnacoaching.edumanage",
+            "certificate_hash": "f9321210625df9226ea56accd0cdfd203d3a64c2"
+          }
+        },
+        {
+          "client_id": "833958010796-qdghb7kuv1gbo5soudqc9rnvtj4kac14.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.krishnacoaching.edumanage",
+            "certificate_hash": "cdf7d23c6ca8759411f7ef2d25591029752652f8"
+          }
+        },
+        {
+          "client_id": "833958010796-spe2cnge2uu0nsjlb47qq28436rbt6bf.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCoyJZEVSnA36CNvd1HhfKpAlhJYp6ZchY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "833958010796-spe2cnge2uu0nsjlb47qq28436rbt6bf.apps.googleusercontent.com",
+              "client_type": 3
+            },
+            {
+              "client_id": "833958010796-msh9mi979c9kle70db66fj05qj4aok4d.apps.googleusercontent.com",
+              "client_type": 2,
+              "ios_info": {
+                "bundle_id": "com.example.eduManage"
+              }
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
