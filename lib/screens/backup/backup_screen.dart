@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../services/user_services.dart';
+import '../../local/hive_service.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 
@@ -65,15 +66,6 @@ class _BackupScreenState extends State<BackupScreen>
   @override
   void initState() {
     super.initState();
-
-    FirebaseFirestore.instance.settings = const Settings(
-      persistenceEnabled: true,
-      cacheSizeBytes: Settings.CACHE_SIZE_UNLIMITED,
-    );
-    FirebaseFirestore.instance.disableNetwork().then((_) async {
-      await Future.delayed(const Duration(milliseconds: 300));
-      FirebaseFirestore.instance.enableNetwork();
-    });
 
     _fadeController = AnimationController(
         vsync: this, duration: const Duration(milliseconds: 700));
@@ -259,6 +251,13 @@ class _BackupScreenState extends State<BackupScreen>
 
   // ── BACKUP ─────────────────────────────────────────────────
   Future<void> _backupNow() async {
+    final local = HiveService.current;
+    if (!local.ready || local.pendingCount > 0 || local.syncing) {
+      _showResultPopup(success: false, title: 'Sync Required',
+          message: 'Complete local data sync before using cloud backup or restore.',
+          icon: Icons.sync_problem);
+      return;
+    }
     if (!await _hasInternet()) {
       _showResultPopup(
           success: false,
@@ -355,6 +354,13 @@ class _BackupScreenState extends State<BackupScreen>
 
   // ── RESTORE ────────────────────────────────────────────────
   Future<void> _restoreData() async {
+    final local = HiveService.current;
+    if (!local.ready || local.pendingCount > 0 || local.syncing) {
+      _showResultPopup(success: false, title: 'Sync Required',
+          message: 'Complete local data sync before using cloud backup or restore.',
+          icon: Icons.sync_problem);
+      return;
+    }
     if (!await _hasInternet()) {
       _showResultPopup(
           success: false,

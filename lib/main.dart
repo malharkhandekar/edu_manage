@@ -8,7 +8,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'firebase_options.dart';
 import 'screens/auth/login_screen.dart';
 import 'screens/dashboard/dashboard_screen.dart';
-import 'services/user_services.dart';
+import 'local/hive_service.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -23,12 +23,9 @@ void main() async {
 
   await Hive.initFlutter();
 
-  await Hive.openBox("students");
-  await Hive.openBox("attendance");
-  await Hive.openBox("fees");
-  await Hive.openBox("backup");
-
-  FirebaseAuth.instance.authStateChanges().listen((user) {});
+  FirebaseAuth.instance.authStateChanges().listen((user) {
+    HiveService.accountChanged(user?.uid);
+  });
 
   runApp(const MyApp());
 }

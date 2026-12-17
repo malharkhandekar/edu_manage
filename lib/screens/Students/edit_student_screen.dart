@@ -66,7 +66,10 @@ class _EditStudentScreenState extends State<EditStudentScreen> {
     if (_isLoading) return;
 
     final roll = StudentRollService.parseRoll(rollController.text);
-    if (nameController.text.trim().isEmpty || roll == null) {
+    final originalRoll = widget.student["roll"]?.toString() ?? "";
+    final keepTemporary = originalRoll.startsWith("TEMP-") &&
+        rollController.text.trim() == originalRoll;
+    if (nameController.text.trim().isEmpty || (roll == null && !keepTemporary)) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text("Enter a name and a valid positive whole-number roll."),
@@ -92,7 +95,7 @@ class _EditStudentScreenState extends State<EditStudentScreen> {
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text("Checking roll number with Firebase..."),
+            content: Text("Saving changes on this device..."),
             backgroundColor: Colors.orange,
           ),
         );
@@ -101,8 +104,7 @@ class _EditStudentScreenState extends State<EditStudentScreen> {
       // Validation + update use the same guard as Add Student.
       await StudentRollService.editStudent(
         studentId: widget.id,
-        originalClass: widget.student["class"]?.toString() ?? "",
-        originalRoll: widget.student["roll"],
+        original: Map<String, dynamic>.from(widget.student),
         targetClass: targetClass,
         roll: roll,
         changes: changes,
@@ -112,7 +114,7 @@ class _EditStudentScreenState extends State<EditStudentScreen> {
       ScaffoldMessenger.of(context).hideCurrentSnackBar();
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text("Student updated and synced successfully."),
+          content: Text("Student updated locally. Sync will run automatically."),
           backgroundColor: Colors.green,
         ),
       );
@@ -366,4 +368,5 @@ class _EditStudentScreenState extends State<EditStudentScreen> {
     );
   }
 }
+
 

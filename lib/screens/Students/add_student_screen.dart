@@ -89,16 +89,16 @@ class _AddStudentScreenState extends State<AddStudentScreen> {
       "fees": finalFees,
       "pendingFees": finalFees,
       "userId": UserService.uid,
-      "createdAt": FieldValue.serverTimestamp(),
+      "createdAt": Timestamp.now(),
     };
     setState(() => loading = true);
     Timer? pendingTimer;
 
     try {
       pendingTimer = Timer(const Duration(seconds: 6), () {
-        if (mounted) _snack("Waiting for Firebase to reserve a unique roll number.");
+        if (mounted) _snack("Saving student on this device...");
       });
-      // The service saves the student and the class counter atomically.
+      // A permanent ID and temporary roll are saved before background sync.
       final rollNo = await StudentRollService.addStudent(data);
       pendingTimer.cancel();
       if (!mounted) return;
@@ -115,7 +115,7 @@ class _AddStudentScreenState extends State<AddStudentScreen> {
             SizedBox(width: 10),
             Text("Success"),
           ]),
-          content: Text("Student saved and synced successfully ✅\nRoll Number: $rollNo"),
+          content: Text("Saved on this device ✅\nTemporary roll: $rollNo\nPermanent roll is assigned after sync."),
           actions: [
             ElevatedButton(
               onPressed: () => Navigator.of(ctx).pop(),
@@ -682,4 +682,5 @@ class _AddStudentScreenState extends State<AddStudentScreen> {
     );
   }
 }
+
 

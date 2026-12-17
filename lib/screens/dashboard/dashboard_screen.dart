@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -8,6 +9,7 @@ import '../marks/marks_screen.dart';
 import '../backup/backup_screen.dart';
 import '../profile/profile_screen.dart';
 import '../../services/user_services.dart';
+import '../../local/hive_service.dart';
 
 class DashboardScreen extends StatefulWidget {
   final Function(bool)? onThemeChanged;
@@ -33,6 +35,9 @@ class _DashboardScreenState extends State<DashboardScreen>
   String _coachingName = "My Coaching";
   bool _loadingName = true;
   bool _loadingStats = true;
+  HiveService? _localStore;
+  StreamSubscription<void>? _localSubscription;
+  String? _localError;
 
   List<Map<String, dynamic>> _stats = [
     {
@@ -77,7 +82,74 @@ class _DashboardScreenState extends State<DashboardScreen>
     _fadeController.forward();
     _slideController.forward();
     _loadCoachingName();
-    _loadStats();
+    _openLocal();
+  }
+
+  Future<void> _openLocal() async {
+    try {
+      final store = await HiveService.openFor(UserService.uid);
+      if (!mounted) return;
+      _localSubscription?.cancel();
+      _localSubscription = store.changes.listen((_) {
+        if (mounted) {
+          setState(() {});
+          unawaited(_loadStats());
+        }
+      });
+      setState(() { _localStore = store; _localError = null; });
+      await _loadStats();
+    } catch (e) {
+      if (mounted) setState(() => _localError = e.toString());
+    }
+  }
+
+  Future<void> _showSyncStatus() async {
+    final store = _localStore;
+    if (store == null) return;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StreamBuilder<void>(
+        stream: store.changes,
+        builder: (_, __) => AlertDialog(
+          title: Text(store.blockedMessage != null ? 'Sync needs review' : 'Local data and sync'),
+          content: Text(
+            !store.ready ? 'Connect to the internet once to download all records before working offline.'
+                : 'Pending operations: ${store.pendingCount}\n'
+                  '${store.blockedMessage ?? store.lastError ?? (store.pendingCount == 0 ? "No unsynced changes" : "Saved locally. Sync will retry automatically.")}'
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+            if (store.blockedMessage != null)
+              TextButton(onPressed: () async {
+                final confirmed = await showDialog<bool>(
+                  context: ctx,
+                  builder: (c) => AlertDialog(
+                    title: const Text('Discard unsynced operation?'),
+                    content: Text('This removes the local draft, not a confirmed cloud record. '
+                        'If money was actually received, verify the receipt and settle it manually before discarding. '
+                        'Action: ${store.firstPendingKind}.'),
+                    actions: [
+                      TextButton(onPressed: () => Navigator.pop(c,false), child: const Text('Cancel')),
+                      TextButton(onPressed: () => Navigator.pop(c,true), child: const Text('Discard draft')),
+                    ],
+                  ),
+                );
+                if (confirmed == true) await store.discardConflict();
+              }, child: const Text('Discard draft')),
+            TextButton(
+              onPressed: store.syncing ? null : () async {
+                if (store.blockedMessage != null) {
+                  await store.retryConflict();
+                } else {
+                  await store.syncNow();
+                }
+              },
+              child: const Text('Retry sync'),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Future<void> _loadCoachingName() async {
@@ -104,22 +176,23 @@ class _DashboardScreenState extends State<DashboardScreen>
   }
 
   Future<void> _loadStats() async {
+    if (_localStore?.ready != true) return;
     try {
       final today = DateTime.now();
       final todayStr =
           "${today.year}-${today.month.toString().padLeft(2, '0')}-${today.day.toString().padLeft(2, '0')}";
 
       final results = await Future.wait([
-        UserService.userCollection("students").get(),
-        UserService.userCollection("attendance")
-            .where("date", isEqualTo: todayStr)
-            .where("status", isEqualTo: "present")
+        HiveService.collection("students").get(),
+        HiveService.collection("attendance")
+            .where("dateStr", isEqualTo: todayStr)
+            .where("status", isEqualTo: "Present")
             .get(),
-        UserService.userCollection("marks").get(),
+        HiveService.collection("marks").get(),
       ]);
 
       final studentCount = results[0].size;
-      final presentCount = results[1].size;
+      final presentCount = results[1].docs.map((d) => d['studentId']?.toString() ?? d.id).toSet().length;
       final examsCount = results[2].size;
 
       if (!mounted) return;
@@ -158,12 +231,17 @@ class _DashboardScreenState extends State<DashboardScreen>
 
   @override
   void dispose() {
+    _localSubscription?.cancel();
     _fadeController.dispose();
     _slideController.dispose();
     super.dispose();
   }
 
   void _navigate(Widget screen) {
+    if (_localStore?.ready != true) {
+      _showSyncStatus();
+      return;
+    }
     HapticFeedback.lightImpact();
     Navigator.push(context, MaterialPageRoute(builder: (_) => screen));
   }
@@ -350,6 +428,18 @@ class _DashboardScreenState extends State<DashboardScreen>
                 ),
                 titleSpacing: 20,
                 actions: [
+                  IconButton(
+                    tooltip: _localStore?.blockedMessage != null
+                        ? 'Sync conflict: review'
+                        : 'Local sync: ${_localStore?.pendingCount ?? 0} pending',
+                    icon: Icon(
+                      _localStore?.blockedMessage != null ? Icons.sync_problem
+                          : (_localStore?.pendingCount ?? 0) > 0 ? Icons.cloud_upload_outlined
+                          : _localStore?.ready == true ? Icons.cloud_done_outlined : Icons.cloud_off,
+                      color: _localStore?.blockedMessage != null ? Colors.red : const Color(0xFF6C63FF),
+                    ),
+                    onPressed: _showSyncStatus,
+                  ),
                   Padding(
                     padding: const EdgeInsets.only(right: 16, top: 4),
                     child: _notifButton(cardColor, borderColor, textPrimary),
@@ -756,6 +846,15 @@ class _DashboardScreenState extends State<DashboardScreen>
 
   @override
   Widget build(BuildContext context) {
+    if (_localStore == null) {
+      return Scaffold(body: Center(child: _localError == null
+          ? const CircularProgressIndicator()
+          : Padding(padding: const EdgeInsets.all(24), child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [Text('Local database could not open: $_localError'),
+                TextButton(onPressed: _openLocal, child: const Text('Retry'))],
+            ))));
+    }
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final bgColor =
     isDark ? const Color(0xFF0F0F1A) : const Color(0xFFF7F7FB);

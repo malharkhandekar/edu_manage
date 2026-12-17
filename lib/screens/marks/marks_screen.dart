@@ -10,6 +10,7 @@ import 'package:printing/printing.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../services/user_services.dart';
+import '../../local/hive_service.dart';
 
 const _kClasses = [
   'Class 1','Class 2','Class 3','Class 4','Class 5',
@@ -93,7 +94,7 @@ class _MarksScreenState extends State<MarksScreen>
   void dispose() { _tabs.dispose(); super.dispose(); }
 
   Future<void> _saveAllMarks(
-      List<QueryDocumentSnapshot> students,
+      List<LocalDocument> students,
       Map<String, TextEditingController> controllers,
       ) async {
     if (_examName.trim().isEmpty) {
@@ -101,7 +102,7 @@ class _MarksScreenState extends State<MarksScreen>
       return;
     }
     int saved = 0;
-    final batch = FirebaseFirestore.instance.batch();
+    final records = <String, LocalRecord>{};
     for (final s in students) {
       final txt = controllers[s.id]?.text.trim() ?? '';
       if (txt.isEmpty) continue;
@@ -109,9 +110,11 @@ class _MarksScreenState extends State<MarksScreen>
       if (marks == null || marks < 0 || marks > _totalMarks) continue;
       final docId = '${UserService.uid}_${s.id}_${_cls}_${_subject}_${_examName.trim()}'
           .replaceAll(' ', '_');
-      batch.set(
-        UserService.userCollection('marks').doc(docId),
-        {
+      if (docId.contains('/')) {
+        _snack('Exam name cannot contain a slash.', isError: true);
+        return;
+      }
+      records[docId] = {
           'studentId'   : s.id,
           'studentName' : s['name'] ?? '',
           // FIX: store roll number so Results tab can sort by it
@@ -123,16 +126,14 @@ class _MarksScreenState extends State<MarksScreen>
           'marks'       : marks,
           'totalMarks'  : _totalMarks,
           'percentage'  : (marks / _totalMarks * 100).round(),
-          'date'        : FieldValue.serverTimestamp(),
+          'date'        : Timestamp.now(),
           'userId'      : UserService.uid,
-        },
-        SetOptions(merge: true),
-      );
+        };
       saved++;
     }
     try {
-      await batch.commit();
-      _snack('Saved marks for $saved students ✅');
+      await HiveService.current.saveRecords("marks", records);
+      _snack('Saved locally for $saved students ✅ — pending sync');
     } catch (e) {
       _snack('Error saving: $e', isError: true);
     }
@@ -411,7 +412,7 @@ class _EnterTab extends StatefulWidget {
   final ValueChanged<String> onExamNameChanged;
   final ValueChanged<int>    onTotalChanged;
   final Future<void> Function(
-      List<QueryDocumentSnapshot>,
+      List<LocalDocument>,
       Map<String, TextEditingController>) onSave;
   final Color bgColor, cardColor, borderColor;
   final bool isDark;
@@ -452,8 +453,8 @@ class _EnterTabState extends State<_EnterTab> {
     final textSecondary = widget.isDark ? Colors.white60     : const Color(0xFF6B7280);
     final textTertiary  = widget.isDark ? Colors.white30     : const Color(0xFF9CA3AF);
 
-    return StreamBuilder<QuerySnapshot>(
-      stream: UserService.userCollection('students')
+    return StreamBuilder<LocalSnapshot>(
+      stream: HiveService.collection('students')
           .where('class',            isEqualTo: widget.cls)
           .where('subjects', arrayContains: widget.subject)
           .snapshots(),
@@ -493,10 +494,10 @@ class _EnterTabState extends State<_EnterTab> {
           );
         }
 
-        return FutureBuilder<QuerySnapshot>(
+        return FutureBuilder<LocalSnapshot>(
           future: widget.examName.trim().isEmpty
               ? null
-              : UserService.userCollection('marks')
+              : HiveService.collection('marks')
               .where('class',    isEqualTo: widget.cls)
               .where('subject',  isEqualTo: widget.subject)
               .where('examName', isEqualTo: widget.examName.trim())
@@ -1162,8 +1163,8 @@ class _ResultsTabState extends State<_ResultsTab> {
     final textSecondary = widget.isDark ? Colors.white60 : const Color(0xFF6B7280);
     final textTertiary  = widget.isDark ? Colors.white30 : const Color(0xFF9CA3AF);
 
-    return StreamBuilder<QuerySnapshot>(
-      stream: UserService.userCollection('students').snapshots(),
+    return StreamBuilder<LocalSnapshot>(
+      stream: HiveService.collection('students').snapshots(),
       builder: (context, studentSnap) {
         if (studentSnap.hasError) {
           return const Center(child: Text('Unable to load student details'));
@@ -1175,8 +1176,8 @@ class _ResultsTabState extends State<_ResultsTab> {
           for (final doc in studentSnap.data!.docs)
             doc.id: Map<String, dynamic>.from(doc.data() as Map),
         };
-        return StreamBuilder<QuerySnapshot>(
-          stream: UserService.userCollection('marks')
+        return StreamBuilder<LocalSnapshot>(
+          stream: HiveService.collection('marks')
               .where('class',   isEqualTo: widget.cls)
               .where('subject', isEqualTo: widget.subject)
               .snapshots(),
@@ -1566,8 +1567,8 @@ class _AnalyticsTab extends StatelessWidget {
     final textSecondary = isDark ? Colors.white60 : const Color(0xFF6B7280);
     final textTertiary  = isDark ? Colors.white30 : const Color(0xFF9CA3AF);
 
-    return StreamBuilder<QuerySnapshot>(
-      stream: UserService.userCollection('students').snapshots(),
+    return StreamBuilder<LocalSnapshot>(
+      stream: HiveService.collection('students').snapshots(),
       builder: (context, studentSnap) {
         if (studentSnap.hasError) {
           return const Center(child: Text('Unable to load student details'));
@@ -1579,8 +1580,8 @@ class _AnalyticsTab extends StatelessWidget {
           for (final doc in studentSnap.data!.docs)
             doc.id: Map<String, dynamic>.from(doc.data() as Map),
         };
-        return StreamBuilder<QuerySnapshot>(
-          stream: UserService.userCollection('marks')
+        return StreamBuilder<LocalSnapshot>(
+          stream: HiveService.collection('marks')
               .where('class',   isEqualTo: cls)
               .where('subject', isEqualTo: subject)
               .snapshots(),
@@ -1816,3 +1817,4 @@ class _AnalyticsTab extends StatelessWidget {
             fontSize: 10, color: c, fontWeight: FontWeight.w600)),
   );
 }
+

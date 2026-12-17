@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
@@ -8,7 +7,8 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 import 'package:share_plus/share_plus.dart';
-import '../../services/user_services.dart';
+import '../../local/hive_service.dart';
+import '../../local/fee_logic.dart';
 
 // ── Constants ─────────────────────────────────────────────
 const _kClasses = [
@@ -30,81 +30,6 @@ const _cWAGreen = Color(0xFF25D366);
 
 // ════════════════════════════════════════════════════════════
 // Course fees are one-time fees; month/year select payment history only.
-int _feeInt(dynamic value) => value is num
-    ? value.toInt()
-    : int.tryParse(value?.toString() ?? '') ?? 0;
-
-int _nonNegative(int value) => value < 0 ? 0 : value;
-
-Map<String, int> _subjectFeeMap(Map<String, dynamic> student) {
-  final raw = student['subjectFees'];
-  if (raw is! Map) return <String, int>{};
-  return raw.map<String, int>((key, value) =>
-      MapEntry(key.toString(), _nonNegative(_feeInt(value))));
-}
-
-List<String> _subjectList(Map<String, dynamic> student) =>
-    (student['subjects'] as List? ?? const [])
-        .map((value) => value.toString()).toList();
-
-int _netCourseFee(Map<String, dynamic> student) {
-  final gross = _subjectFeeMap(student).values.fold<int>(0, (a, b) => a + b);
-  return _nonNegative(student['fees'] == null
-      ? gross - _nonNegative(_feeInt(student['discount']))
-      : _feeInt(student['fees']));
-}
-
-int _recordPaid(Map<String, dynamic> record) =>
-    _nonNegative(_feeInt(record['paidAmount']));
-
-bool _recordInMonth(Map<String, dynamic> record, int month, int year) =>
-    _feeInt(record['month']) == month && _feeInt(record['year']) == year;
-
-String _courseStatus(int total, int paid) =>
-    paid >= total ? 'Paid' : paid > 0 ? 'Partial' : 'Unpaid';
-
-// Legacy records contain only a paid-subject list. Reconstruct a conservative
-// allocation, never assigning more money than the recorded installment.
-Map<String, int> _recordSubjectPayments(
-    Map<String, dynamic> record, Map<String, int> subjectFees) {
-  final result = <String, int>{};
-  var left = _recordPaid(record);
-  final raw = record['subjectPayments'];
-  if (raw is Map) {
-    for (final entry in raw.entries) {
-      final subject = entry.key.toString();
-      if (!subjectFees.containsKey(subject)) continue;
-      final amount = _nonNegative(_feeInt(entry.value));
-      final allocated = amount < left ? amount : left;
-      result[subject] = allocated;
-      left -= allocated;
-    }
-  } else {
-    for (final subject in (record['paidSubjects'] as List? ?? const [])
-        .map((value) => value.toString()).toSet()) {
-      final fee = subjectFees[subject] ?? 0;
-      final allocated = fee < left ? fee : left;
-      result[subject] = allocated;
-      left -= allocated;
-    }
-  }
-  return result;
-}
-
-Map<String, int> _allSubjectPayments(
-    Iterable<Map<String, dynamic>> records, Map<String, int> subjectFees) {
-  final result = <String, int>{};
-  for (final record in records) {
-    for (final entry in _recordSubjectPayments(record, subjectFees).entries) {
-      result.update(entry.key, (old) => old + entry.value,
-          ifAbsent: () => entry.value);
-    }
-  }
-  return result;
-}
-
-class _FeeLedgerChanged implements Exception {}
-
 class FeesScreen extends StatefulWidget {
   const FeesScreen({super.key});
   @override
@@ -152,10 +77,6 @@ class _FeesScreenState extends State<FeesScreen>
   Color get _textTertiary =>
       _isDark ? Colors.white30 : const Color(0xFF9CA3AF);
 
-  // ── Firestore helpers ─────────────────────────────────────
-  // Both the payment ledger and the student's pending balance are changed in
-  // one transaction. A revision on the student detects concurrent additions
-  // to the ledger, including installments paid in another month.
   Future<void> _mutateFees({
     required String sid,
     required int month,
@@ -164,145 +85,11 @@ class _FeesScreenState extends State<FeesScreen>
     List<String> chosenSubjects = const [],
     String? paymentId,
     int? expectedUndoAmount,
-  }) async {
-    final uid = UserService.uid;
-    final students = UserService.userCollection('students')
-    as CollectionReference<Map<String, dynamic>>;
-    final fees = UserService.userCollection('fees')
-    as CollectionReference<Map<String, dynamic>>;
-    final studentRef = students.doc(sid);
-    // Existing auto-ID documents remain intact; the canonical document is
-    // used for new payments, so updated devices converge on one document.
-    final monthRef = fees.doc('${sid}_${year}_${month.toString().padLeft(2, '0')}');
-
-    for (var attempt = 0; attempt < 5; attempt++) {
-      final before = await studentRef.get(const GetOptions(source: Source.server));
-      if (!before.exists) throw Exception('Student no longer exists.');
-      final revision = _feeInt(before.data()?['feeRevision']);
-      final ledger = await fees.where('studentId', isEqualTo: sid)
-          .get(const GetOptions(source: Source.server));
-      final refs = <String, DocumentReference<Map<String, dynamic>>>{
-        for (final item in ledger.docs) item.id: item.reference,
-        monthRef.id: monthRef,
-      };
-
-      try {
-        await FirebaseFirestore.instance.runTransaction<void>((transaction) async {
-          final studentSnap = await transaction.get(studentRef);
-          if (!studentSnap.exists) throw Exception('Student no longer exists.');
-          final student = studentSnap.data()!;
-          if (_feeInt(student['feeRevision']) != revision) {
-            throw _FeeLedgerChanged();
-          }
-
-          // Read every known ledger document before writing anything.
-          final records = <String, Map<String, dynamic>>{};
-          for (final entry in refs.entries) {
-            final doc = await transaction.get(entry.value);
-            if (doc.exists) {
-              final data = doc.data()!;
-              if (data['studentId'] != sid) {
-                throw Exception('Payment record belongs to a different student.');
-              }
-              records[entry.key] = data;
-            }
-          }
-          final courseFee = _netCourseFee(student);
-          final coursePaid = records.values.fold<int>(
-              0, (total, record) => total + _recordPaid(record));
-          final selected = records.entries
-              .where((entry) => _recordInMonth(entry.value, month, year))
-              .toList();
-
-          if (amount == null) {
-            final undoAmount = selected.fold<int>(
-                0, (total, entry) => total + _recordPaid(entry.value));
-            if (undoAmount != expectedUndoAmount) {
-              throw Exception('Payments changed. Refresh and confirm Undo again.');
-            }
-            if (undoAmount == 0) return;
-            // Undo the selected month's installments, never other months.
-            for (final entry in selected) {
-              transaction.delete(refs[entry.key]!);
-            }
-            transaction.update(studentRef, {
-              'pendingFees': _nonNegative(courseFee - (coursePaid - undoAmount)),
-              'feeRevision': revision + 1,
-            });
-            return;
-          }
-
-          final priorMonth = records[monthRef.id] ?? <String, dynamic>{};
-          final paymentIds = List<String>.from(priorMonth['paymentIds'] ?? const []);
-          // A retry of the same confirmation cannot add money twice.
-          final paymentAmounts = Map<String, dynamic>.from(
-              priorMonth['paymentAmounts'] as Map? ?? const {});
-          if (paymentId != null && paymentIds.contains(paymentId)) {
-            if (_feeInt(paymentAmounts[paymentId]) != amount) {
-              throw Exception('Your previous payment was already saved. Reopen the form.');
-            }
-            return;
-          }
-
-          final pending = _nonNegative(courseFee - coursePaid);
-          if (amount <= 0 || amount > pending) {
-            throw Exception('Payment must be between ₹1 and ₹$pending. Refresh the balance.');
-          }
-          final subjectFees = _subjectFeeMap(student);
-          final validSubjects = _subjectList(student).toSet();
-          if (chosenSubjects.any((subject) => !validSubjects.contains(subject))) {
-            throw Exception('Student subjects changed. Reopen the payment form.');
-          }
-          final accumulated = _allSubjectPayments(records.values, subjectFees);
-          final monthAllocations = _recordSubjectPayments(priorMonth, subjectFees);
-          var left = amount;
-          // Allocate an installment only up to each selected subject's
-          // outstanding gross fee. A general installment stays unallocated.
-          for (final subject in chosenSubjects.toSet()) {
-            final due = _nonNegative((subjectFees[subject] ?? 0) -
-                (accumulated[subject] ?? 0));
-            final allocated = due < left ? due : left;
-            if (allocated > 0) {
-              monthAllocations.update(subject, (old) => old + allocated,
-                  ifAbsent: () => allocated);
-            }
-            left -= allocated;
-          }
-          final newCoursePaid = coursePaid + amount;
-          final status = _courseStatus(courseFee, newCoursePaid);
-          if (paymentId != null) {
-            paymentIds.add(paymentId);
-            paymentAmounts[paymentId] = amount;
-          }
-          transaction.set(monthRef, {
-            'studentId': sid,
-            'month': month,
-            'year': year,
-            'paidSubjects': monthAllocations.entries
-                .where((entry) => entry.value >= (subjectFees[entry.key] ?? 0))
-                .map((entry) => entry.key).toList(),
-            'subjectPayments': monthAllocations,
-            'paidAmount': _recordPaid(priorMonth) + amount,
-            'paymentIds': paymentIds,
-            'paymentAmounts': paymentAmounts,
-            'userId': uid,
-            'status': status,
-            'date': FieldValue.serverTimestamp(),
-          }, SetOptions(merge: true));
-          transaction.update(studentRef, {
-            'pendingFees': _nonNegative(courseFee - newCoursePaid),
-            'feeRevision': revision + 1,
-          });
-        });
-        return;
-      } on _FeeLedgerChanged {
-        // Refresh the query if another updated device created a new record.
-        if (attempt == 4) {
-          throw Exception('Payments are changing. Please try again.');
-        }
-      }
-    }
-  }
+  }) => HiveService.current.mutateFees(
+    sid: sid, month: month, year: year, amount: amount,
+    chosenSubjects: chosenSubjects, paymentId: paymentId,
+    expectedUndoAmount: expectedUndoAmount,
+  );
 
   void _feeMessage(String message, {bool error = false}) {
     if (!mounted) return;
@@ -337,7 +124,7 @@ class _FeesScreenState extends State<FeesScreen>
     try {
       await _mutateFees(sid: sid, month: month, year: year,
           expectedUndoAmount: monthPaid);
-      _feeMessage('Payment undone and balance updated.');
+      _feeMessage('Undo saved locally. Pending server validation.');
     } catch (e) {
       _feeMessage('Undo failed: $e', error: true);
     }
@@ -363,7 +150,7 @@ class _FeesScreenState extends State<FeesScreen>
     final subjectDue   = r['subjectDue'] as Map<String, int>;
     final month        = r['month'] as int;
     final year         = r['year'] as int;
-    final paymentId    = UserService.userCollection('fees').doc().id;
+    final paymentId    = HiveService.current.newId();
     final unpaid       = subjects
         .where((s) => !alreadyPaid.contains(s)).toList();
 
@@ -378,7 +165,7 @@ class _FeesScreenState extends State<FeesScreen>
       backgroundColor: Colors.transparent,
       builder: (_) => StatefulBuilder(builder: (bCtx, bSet) {
         final entered   = int.tryParse(amtCtrl.text) ?? 0;
-        final remaining = _nonNegative(pending - entered);
+        final remaining = nonNegative(pending - entered);
         final validAmount = entered > 0 && entered <= pending;
 
         return Padding(
@@ -682,7 +469,7 @@ class _FeesScreenState extends State<FeesScreen>
                               paymentId: paymentId,
                             );
                             if (bCtx.mounted) Navigator.pop(bCtx);
-                            _feeMessage('Payment saved and balance updated.');
+                            _feeMessage('Payment recorded locally. Pending server validation.');
                           } catch (e) {
                             _feeMessage('Payment failed: $e', error: true);
                             if (bCtx.mounted) bSet(() => saving = false);
@@ -1092,8 +879,8 @@ class _FeesScreenState extends State<FeesScreen>
         ),
       ),
 
-      body: StreamBuilder<QuerySnapshot>(
-        stream: UserService.userCollection('students')
+      body: StreamBuilder<LocalSnapshot>(
+        stream: HiveService.collection('students')
             .where('class', isEqualTo: _cls)
             .snapshots(),
         builder: (ctx, ss) {
@@ -1142,8 +929,8 @@ class _FeesScreenState extends State<FeesScreen>
             );
           }
 
-          return StreamBuilder<QuerySnapshot>(
-            stream: UserService.userCollection('fees').snapshots(),
+          return StreamBuilder<LocalSnapshot>(
+            stream: HiveService.collection('fees').snapshots(),
             builder: (ctx, fs) {
               if (fs.hasError) {
                 return Center(child: Text('Unable to load fees: ${fs.error}'));
@@ -1163,22 +950,22 @@ class _FeesScreenState extends State<FeesScreen>
 
               final rows = students.map((s) {
                 final sd = Map<String, dynamic>.from(s.data() as Map);
-                final sub = _subjectList(sd);
-                final sf = _subjectFeeMap(sd);
+                final sub = subjectList(sd);
+                final sf = subjectFeeMap(sd);
                 final tot = sf.values.fold<int>(0, (a, b) => a + b);
-                final discount = _nonNegative(_feeInt(sd['discount']));
-                final finalFee = _netCourseFee(sd);
+                final discount = nonNegative(feeInt(sd['discount']));
+                final finalFee = netCourseFee(sd);
                 final records = feeMap[s.id] ?? const <Map<String, dynamic>>[];
-                final paid = records.fold<int>(0, (a, r) => a + _recordPaid(r));
+                final paid = records.fold<int>(0, (a, r) => a + recordPaid(r));
                 final monthPaid = records
-                    .where((r) => _recordInMonth(r, _month, _year))
-                    .fold<int>(0, (a, r) => a + _recordPaid(r));
-                final pend = _nonNegative(finalFee - paid);
-                final st = _courseStatus(finalFee, paid);
-                final allocated = _allSubjectPayments(records, sf);
+                    .where((r) => recordInMonth(r, _month, _year))
+                    .fold<int>(0, (a, r) => a + recordPaid(r));
+                final pend = nonNegative(finalFee - paid);
+                final st = courseStatus(finalFee, paid);
+                final allocated = allSubjectPayments(records, sf);
                 final subjectDue = <String, int>{
                   for (final subject in sub)
-                    subject: pend == 0 ? 0 : _nonNegative(
+                    subject: pend == 0 ? 0 : nonNegative(
                         (sf[subject] ?? 0) - (allocated[subject] ?? 0)),
                 };
                 final ps = sub.where((subject) => subjectDue[subject] == 0).toList();
@@ -2133,3 +1920,4 @@ Widget _infoChip(String t, Color color, bool isDark) =>
               fontWeight: FontWeight.w600,
               color: color)),
     );
+

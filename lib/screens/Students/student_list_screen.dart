@@ -11,6 +11,7 @@ import 'package:intl/intl.dart';
 import 'add_student_screen.dart';
 import 'edit_student_screen.dart';
 import '../../services/user_services.dart';
+import '../../local/hive_service.dart';
 
 // ─────────────────────────────────────────────────────────────
 //  DEPENDENCIES  (add to pubspec.yaml)
@@ -66,7 +67,7 @@ class _StudentListScreenState extends State<StudentListScreen>
   //  PDF GENERATION
   // ════════════════════════════════════════════════════════
   Future<File?> _generatePdf(
-      Map<String, List<QueryDocumentSnapshot>> grouped,
+      Map<String, List<LocalDocument>> grouped,
       List<String> sortedKeys,
       String coachingName,
       ) async {
@@ -311,7 +312,7 @@ class _StudentListScreenState extends State<StudentListScreen>
   //  EXPORT + SHARE FLOW
   // ════════════════════════════════════════════════════════
   Future<void> _exportAndShare(
-      Map<String, List<QueryDocumentSnapshot>> grouped,
+      Map<String, List<LocalDocument>> grouped,
       List<String> sortedKeys,
       ) async {
     // Fetch coaching name
@@ -553,9 +554,15 @@ class _StudentListScreenState extends State<StudentListScreen>
               elevation: 0,
             ),
             onPressed: () async {
-              final nav = Navigator.of(ctx);
-              await UserService.userCollection('students').doc(id).delete();
-              nav.pop();
+              Navigator.of(ctx).pop();
+              try {
+                await HiveService.current.deleteStudent(id);
+                if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Deleted locally. Pending sync.')));
+              } catch (e) {
+                if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text('Unable to delete: $e')));
+              }
             },
             child: const Text('Delete',
                 style: TextStyle(fontWeight: FontWeight.w600)),
@@ -624,8 +631,8 @@ class _StudentListScreenState extends State<StudentListScreen>
         ),
         actions: [
           // Count badge
-          StreamBuilder<QuerySnapshot>(
-            stream: UserService.userCollection('students').snapshots(),
+          StreamBuilder<LocalSnapshot>(
+            stream: HiveService.collection('students').snapshots(),
             builder: (_, snap) {
               final count = snap.data?.docs.length ?? 0;
               return Container(
@@ -674,8 +681,8 @@ class _StudentListScreenState extends State<StudentListScreen>
       ),
 
       // ── Body ──────────────────────────────────────────
-      body: StreamBuilder<QuerySnapshot>(
-        stream: UserService.userCollection('students').snapshots(),
+      body: StreamBuilder<LocalSnapshot>(
+        stream: HiveService.collection('students').snapshots(),
         builder: (context, snapshot) {
           if (snapshot.hasError) {
             return Center(
@@ -741,7 +748,7 @@ class _StudentListScreenState extends State<StudentListScreen>
           }
 
           // ── Group by class ───────────────────────────
-          final Map<String, List<QueryDocumentSnapshot>> grouped = {};
+          final Map<String, List<LocalDocument>> grouped = {};
           for (final s in students) {
             final cls = s['class']?.toString() ?? 'Unknown';
             grouped.putIfAbsent(cls, () => []);

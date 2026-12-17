@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:io';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
@@ -10,6 +9,7 @@ import 'package:printing/printing.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:path_provider/path_provider.dart';
 import '../../services/user_services.dart';
+import '../../local/hive_service.dart';
 
 const _kAccent  = Color(0xFF6C63FF);
 const _kGreen   = Color(0xFF059669);
@@ -19,7 +19,7 @@ const _kWAGreen = Color(0xFF25D366);
 
 // Use current student details for display without rewriting attendance records.
 Map<String, dynamic> _currentAttendanceDetails(
-    QueryDocumentSnapshot doc, Map<String, Map<String, dynamic>> students) {
+    LocalDocument doc, Map<String, Map<String, dynamic>> students) {
   final record = Map<String, dynamic>.from(doc.data() as Map);
   final student = students[record['studentId']?.toString()];
   if (student != null) {
@@ -37,7 +37,7 @@ Map<String, dynamic> _currentAttendanceDetails(
   return record;
 }
 
-String _historyStudentId(QueryDocumentSnapshot doc) {
+String _historyStudentId(LocalDocument doc) {
   final data = doc.data() as Map;
   final id = data['studentId']?.toString() ?? '';
   return id.isEmpty ? doc.id : id;
@@ -52,7 +52,7 @@ class AttendanceScreen extends StatefulWidget {
 class _AttendanceScreenState extends State<AttendanceScreen>
     with SingleTickerProviderStateMixin {
   late TabController _tabController;
-  late final Stream<QuerySnapshot> _historyStudentsStream;
+  late final Stream<LocalSnapshot> _historyStudentsStream;
 
   String selectedClass   = "Class 1";
   String selectedSubject = "All";
@@ -87,7 +87,7 @@ class _AttendanceScreenState extends State<AttendanceScreen>
   void initState() {
     super.initState();
     _tabController = TabController(length: 3, vsync: this);
-    _historyStudentsStream = UserService.userCollection("students").snapshots();
+    _historyStudentsStream = HiveService.collection("students").snapshots();
   }
 
   @override
@@ -199,7 +199,7 @@ class _AttendanceScreenState extends State<AttendanceScreen>
   }
 
   // ── Swipe card ──────────────────────────────────────────
-  Widget _buildSwipeCard(QueryDocumentSnapshot student, Color cardColor,
+  Widget _buildSwipeCard(LocalDocument student, Color cardColor,
       Color borderColor, Color textPrimary, Color textTertiary) {
     final id     = student.id;
     final status = attendance[id] ?? "Present";
@@ -468,7 +468,7 @@ class _AttendanceScreenState extends State<AttendanceScreen>
   }
 
   // ── Save Attendance ─────────────────────────────────────
-  Future<void> saveAttendance(List<QueryDocumentSnapshot> students) async {
+  Future<void> saveAttendance(List<LocalDocument> students) async {
     if (_isSaving) return;
     final classSnap   = selectedClass;
     final subjectSnap = selectedSubject;
@@ -480,37 +480,26 @@ class _AttendanceScreenState extends State<AttendanceScreen>
     String? errorMsg;
     bool success = false;
     try {
-      await UserService.userCollection("attendance")
-          .limit(1)
-          .get(const GetOptions(source: Source.server))
-          .timeout(const Duration(seconds: 10),
-          onTimeout: () => throw Exception("No internet connection."));
+      final records = <String, LocalRecord>{};
       for (final student in students) {
-        if (!mounted) break;
-        final id     = student.id;
+        final id = student.id;
         final status = attSnap[id] ?? "Present";
-        final docId  =
-            "${UserService.uid}_${id}_${dateStrSnap}_$subjectToSave";
-        await UserService.userCollection("attendance")
-            .doc(docId)
-            .set({
-          "studentId"            : id,
-          "studentName"          : student["name"] ?? "",
-          "studentRoll"          : student["roll"] ?? "",
-          "parentPhone"          : student["phone"] ?? "",
-          "class"                : classSnap,
-          "subject"              : subjectToSave,
-          "status"               : status,
-          "date"                 : Timestamp.fromDate(DateTime(
-              dateSnap.year, dateSnap.month, dateSnap.day, 12)),
-          "dateStr"              : dateStrSnap,
-          "attendancePercentage" : 0,
-          "userId"               : UserService.uid,
-        }, SetOptions(merge: true))
-            .timeout(const Duration(seconds: 10),
-            onTimeout: () =>
-            throw Exception("Write timed out for student $id."));
+        final docId = "${UserService.uid}_${id}_${dateStrSnap}_$subjectToSave";
+        records[docId] = {
+          "studentId": id,
+          "studentName": student["name"] ?? "",
+          "studentRoll": student["roll"] ?? "",
+          "parentPhone": student["phone"] ?? "",
+          "class": classSnap,
+          "subject": subjectToSave,
+          "status": status,
+          "date": Timestamp.fromDate(DateTime(dateSnap.year, dateSnap.month, dateSnap.day, 12)),
+          "dateStr": dateStrSnap,
+          "attendancePercentage": 0,
+          "userId": UserService.uid,
+        };
       }
+      await HiveService.current.saveRecords("attendance", records);
       success = true;
     } catch (e) {
       errorMsg = e.toString();
@@ -525,14 +514,14 @@ class _AttendanceScreenState extends State<AttendanceScreen>
         behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         content: Text(success
-            ? "Saved for $dateStrSnap ✅ (${students.length} students)"
+            ? "Saved locally for $dateStrSnap ✅ — pending sync (${students.length} students)"
             : "Error: $errorMsg"),
         duration: const Duration(seconds: 4),
       ));
     }
   }
 
-  Future<void> sendBulkWhatsApp(List<QueryDocumentSnapshot> students) async {
+  Future<void> sendBulkWhatsApp(List<LocalDocument> students) async {
     final absent =
     students.where((s) => attendance[s.id] == "Absent").toList();
     if (absent.isEmpty) {
@@ -569,7 +558,7 @@ class _AttendanceScreenState extends State<AttendanceScreen>
   }
 
   // ── Generate + export Mark-tab PDF ─────────────────────
-  Future<void> generatePDF(List<QueryDocumentSnapshot> students) async {
+  Future<void> generatePDF(List<LocalDocument> students) async {
     try {
       final pdf = pw.Document();
       pdf.addPage(pw.Page(
@@ -721,15 +710,15 @@ class _AttendanceScreenState extends State<AttendanceScreen>
   Widget _buildMarkTab(Color bgColor, Color cardColor, Color borderColor,
       Color textPrimary, Color textSecondary, Color textTertiary) {
     final studentStream = selectedSubject == "All"
-        ? UserService.userCollection("students")
+        ? HiveService.collection("students")
         .where("class", isEqualTo: selectedClass)
         .snapshots()
-        : UserService.userCollection("students")
+        : HiveService.collection("students")
         .where("class", isEqualTo: selectedClass)
         .where("subjects", arrayContains: selectedSubject)
         .snapshots();
 
-    return StreamBuilder<QuerySnapshot>(
+    return StreamBuilder<LocalSnapshot>(
       stream: studentStream,
       builder: (context, snapshot) {
         if (snapshot.hasError) {
@@ -1057,7 +1046,7 @@ class _AttendanceScreenState extends State<AttendanceScreen>
     DateTime(selectedDate.year, selectedDate.month, selectedDate.day);
     final endOfDay = startOfDay.add(const Duration(days: 1));
 
-    return StreamBuilder<QuerySnapshot>(
+    return StreamBuilder<LocalSnapshot>(
       stream: _historyStream(startOfDay, endOfDay),
       builder: (context, snapshot) {
         if (snapshot.hasError) {
@@ -1068,7 +1057,7 @@ class _AttendanceScreenState extends State<AttendanceScreen>
               child: CircularProgressIndicator(color: _kAccent));
         }
 
-        return StreamBuilder<QuerySnapshot>(
+        return StreamBuilder<LocalSnapshot>(
           stream: _historyStudentsStream,
           builder: (context, studentSnap) {
             if (studentSnap.hasError) {
@@ -1096,7 +1085,7 @@ class _AttendanceScreenState extends State<AttendanceScreen>
                 return rollA.compareTo(rollB);
               });
 
-            final Map<String, List<QueryDocumentSnapshot>> byStudentId = {};
+            final Map<String, List<LocalDocument>> byStudentId = {};
             for (final doc in docs) {
               final sid = _historyStudentId(doc);
               byStudentId.putIfAbsent(sid, () => []).add(doc);
@@ -1292,9 +1281,9 @@ class _AttendanceScreenState extends State<AttendanceScreen>
     );
   }
 
-  Stream<QuerySnapshot> _historyStream(
+  Stream<LocalSnapshot> _historyStream(
       DateTime startOfDay, DateTime endOfDay) {
-    var query = UserService.userCollection("attendance")
+    var query = HiveService.collection("attendance")
         .where("class", isEqualTo: selectedClass)
         .where("date",
         isGreaterThanOrEqualTo: Timestamp.fromDate(startOfDay))
@@ -1311,8 +1300,8 @@ class _AttendanceScreenState extends State<AttendanceScreen>
   Widget _buildAnalyticsTab(Color bgColor, Color cardColor,
       Color borderColor, Color textPrimary, Color textSecondary,
       Color textTertiary) {
-    return StreamBuilder<QuerySnapshot>(
-      stream: UserService.userCollection("students")
+    return StreamBuilder<LocalSnapshot>(
+      stream: HiveService.collection("students")
           .where("class", isEqualTo: analyticsClass)
           .snapshots(),
       builder: (context, studentsSnap) {
@@ -1347,8 +1336,8 @@ class _AttendanceScreenState extends State<AttendanceScreen>
           );
         }
 
-        return StreamBuilder<QuerySnapshot>(
-          stream: UserService.userCollection("attendance")
+        return StreamBuilder<LocalSnapshot>(
+          stream: HiveService.collection("attendance")
               .where("class", isEqualTo: analyticsClass)
               .snapshots(),
           builder: (context, attSnap) {
@@ -1360,7 +1349,7 @@ class _AttendanceScreenState extends State<AttendanceScreen>
                   child: CircularProgressIndicator(color: _kAccent));
             }
 
-            final Map<String, List<QueryDocumentSnapshot>> byStudent = {};
+            final Map<String, List<LocalDocument>> byStudent = {};
             for (final doc in attSnap.data!.docs) {
               final sid =
                   (doc.data() as Map<String, dynamic>)["studentId"]
@@ -1730,3 +1719,4 @@ class _StudentAnalytics {
     required this.absent, required this.leave, required this.percentage,
   });
 }
+
