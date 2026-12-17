@@ -49,6 +49,25 @@ Color _pctColor(double pct) {
   return _cRed;
 }
 
+// Resolve current student details without modifying historical exam records.
+Map<String, dynamic> _currentStudentDetails(
+    Map<String, dynamic> record, Map<String, Map<String, dynamic>> students) {
+  final result = Map<String, dynamic>.of(record);
+  final student = students[record['studentId']?.toString()];
+  if (student != null) {
+    result['studentName'] = student['name']?.toString() ?? record['studentName'];
+    // Preserve the exam's original roll number if the student changed class.
+    if (student['class'] == record['class']) {
+      result['studentRoll'] = student['roll'] ?? record['studentRoll'];
+    }
+    result['phone'] = (student['phone'] ?? student['parentPhone'] ?? '').toString();
+  } else {
+    // Keep historical marks, but never message a stale contact.
+    result['phone'] = '';
+  }
+  return result;
+}
+
 class MarksScreen extends StatefulWidget {
   const MarksScreen({super.key});
   @override
@@ -845,6 +864,14 @@ class _ResultsTabState extends State<_ResultsTab> {
     final grade = _gradeLabel(pct);
     final phone =
     (r['phone'] as String? ?? '').replaceAll(RegExp(r'\D'), '');
+    if (phone.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('No current phone number available')),
+        );
+      }
+      return;
+    }
     final msg = template
         .replaceAll('{name}',       name)
         .replaceAll('{marks}',      '$marks')
@@ -1136,313 +1163,353 @@ class _ResultsTabState extends State<_ResultsTab> {
     final textTertiary  = widget.isDark ? Colors.white30 : const Color(0xFF9CA3AF);
 
     return StreamBuilder<QuerySnapshot>(
-      stream: UserService.userCollection('marks')
-          .where('class',   isEqualTo: widget.cls)
-          .where('subject', isEqualTo: widget.subject)
-          .snapshots(),
-      builder: (ctx, snap) {
-        if (!snap.hasData) {
-          return const Center(
-              child: CircularProgressIndicator(color: _cAccent));
+      stream: UserService.userCollection('students').snapshots(),
+      builder: (context, studentSnap) {
+        if (studentSnap.hasError) {
+          return const Center(child: Text('Unable to load student details'));
         }
-
-        final docs = snap.data!.docs;
-
-        if (docs.isEmpty) {
-          return Center(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(20),
-                  decoration: BoxDecoration(
-                    color: _cAccent.withOpacity(0.08),
-                    shape: BoxShape.circle,
-                  ),
-                  child: Icon(Icons.assignment_outlined,
-                      size: 48, color: _cAccent.withOpacity(0.5)),
-                ),
-                const SizedBox(height: 16),
-                Text(
-                  'No marks saved yet for\n${widget.cls} – ${widget.subject}',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: textTertiary, fontSize: 14),
-                ),
-              ],
-            ),
-          );
+        if (!studentSnap.hasData) {
+          return const Center(child: CircularProgressIndicator(color: _cAccent));
         }
+        final students = <String, Map<String, dynamic>>{
+          for (final doc in studentSnap.data!.docs)
+            doc.id: Map<String, dynamic>.from(doc.data() as Map),
+        };
+        return StreamBuilder<QuerySnapshot>(
+          stream: UserService.userCollection('marks')
+              .where('class',   isEqualTo: widget.cls)
+              .where('subject', isEqualTo: widget.subject)
+              .snapshots(),
+          builder: (ctx, snap) {
+            if (!snap.hasData) {
+              return const Center(
+                  child: CircularProgressIndicator(color: _cAccent));
+            }
 
-        final exams = docs
-            .map((d) => (d.data() as Map)['examName'] as String? ?? '')
-            .toSet()
-            .toList()
-          ..sort();
+            final docs = snap.data!.docs;
 
-        _selectedExam ??= exams.first;
-
-        // FIX: sort Results tab by roll number ascending instead of marks descending
-        final filtered = docs
-            .where((d) =>
-        (d.data() as Map)['examName'] == _selectedExam)
-            .toList()
-          ..sort((a, b) {
-            final rollA = int.tryParse(
-                ((a.data() as Map)['studentRoll'] ?? '').toString()) ?? 9999;
-            final rollB = int.tryParse(
-                ((b.data() as Map)['studentRoll'] ?? '').toString()) ?? 9999;
-            return rollA.compareTo(rollB);
-          });
-
-        final results =
-        filtered.map((d) => d.data() as Map<String, dynamic>).toList();
-
-        final avg = results.isEmpty
-            ? 0.0
-            : results
-            .map((r) => (r['percentage'] as int? ?? 0))
-            .reduce((a, b) => a + b) /
-            results.length;
-        final pass    = results
-            .where((r) => (r['percentage'] as int? ?? 0) >= 35)
-            .length;
-        final highest = results.isEmpty
-            ? 0
-            : results
-            .map((r) => r['marks'] as int? ?? 0)
-            .reduce((a, b) => a > b ? a : b);
-
-        return Column(children: [
-          // ── Exam selector ────────────────────────────────
-          Container(
-            color: widget.cardColor,
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-            child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('Select Exam',
-                      style: TextStyle(
-                          fontSize: 11,
-                          color: textTertiary,
-                          fontWeight: FontWeight.w600,
-                          letterSpacing: 0.4)),
-                  const SizedBox(height: 8),
-                  SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      children: exams.map((e) {
-                        final sel = e == _selectedExam;
-                        return GestureDetector(
-                          onTap: () => setState(() => _selectedExam = e),
-                          child: Container(
-                            margin: const EdgeInsets.only(
-                                right: 8, bottom: 12),
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 14, vertical: 8),
-                            decoration: BoxDecoration(
-                              color: sel
-                                  ? _cAccent
-                                  : _cAccent.withOpacity(0.08),
-                              borderRadius: BorderRadius.circular(20),
-                              border: Border.all(
-                                color: sel
-                                    ? _cAccent
-                                    : widget.borderColor,
-                                width: 0.5,
-                              ),
-                            ),
-                            child: Text(e,
-                                style: TextStyle(
-                                    color: sel
-                                        ? Colors.white
-                                        : textSecondary,
-                                    fontWeight: FontWeight.w600,
-                                    fontSize: 12)),
-                          ),
-                        );
-                      }).toList(),
+            if (docs.isEmpty) {
+              return Center(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(20),
+                      decoration: BoxDecoration(
+                        color: _cAccent.withOpacity(0.08),
+                        shape: BoxShape.circle,
+                      ),
+                      child: Icon(Icons.assignment_outlined,
+                          size: 48, color: _cAccent.withOpacity(0.5)),
                     ),
-                  ),
-                ]),
-          ),
+                    const SizedBox(height: 16),
+                    Text(
+                      'No marks saved yet for\n${widget.cls} – ${widget.subject}',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: textTertiary, fontSize: 14),
+                    ),
+                  ],
+                ),
+              );
+            }
 
-          // ── Stats summary ────────────────────────────────
-          if (results.isNotEmpty)
-            Container(
-              margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-              padding: const EdgeInsets.symmetric(
-                  vertical: 14, horizontal: 8),
-              decoration: BoxDecoration(
+            final exams = docs
+                .map((d) => (d.data() as Map)['examName'] as String? ?? '')
+                .toSet()
+                .toList()
+              ..sort();
+
+            if (!exams.contains(_selectedExam)) _selectedExam = exams.first;
+
+            final results = docs
+                .where((d) => (d.data() as Map)['examName'] == _selectedExam)
+                .map((d) => _currentStudentDetails(
+                Map<String, dynamic>.from(d.data() as Map), students))
+                .toList()
+              ..sort((a, b) {
+                final rollA = int.tryParse(a['studentRoll'].toString()) ?? 9999;
+                final rollB = int.tryParse(b['studentRoll'].toString()) ?? 9999;
+                return rollA.compareTo(rollB);
+              });
+
+            final avg = results.isEmpty
+                ? 0.0
+                : results
+                .map((r) => (r['percentage'] as int? ?? 0))
+                .reduce((a, b) => a + b) /
+                results.length;
+            final pass    = results
+                .where((r) => (r['percentage'] as int? ?? 0) >= 35)
+                .length;
+            final highest = results.isEmpty
+                ? 0
+                : results
+                .map((r) => r['marks'] as int? ?? 0)
+                .reduce((a, b) => a > b ? a : b);
+
+            return Column(children: [
+              // ── Exam selector ────────────────────────────────
+              Container(
                 color: widget.cardColor,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(
-                    color: widget.borderColor, width: 0.5),
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Select Exam',
+                          style: TextStyle(
+                              fontSize: 11,
+                              color: textTertiary,
+                              fontWeight: FontWeight.w600,
+                              letterSpacing: 0.4)),
+                      const SizedBox(height: 8),
+                      SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: exams.map((e) {
+                            final sel = e == _selectedExam;
+                            return GestureDetector(
+                              onTap: () => setState(() => _selectedExam = e),
+                              child: Container(
+                                margin: const EdgeInsets.only(
+                                    right: 8, bottom: 12),
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 14, vertical: 8),
+                                decoration: BoxDecoration(
+                                  color: sel
+                                      ? _cAccent
+                                      : _cAccent.withOpacity(0.08),
+                                  borderRadius: BorderRadius.circular(20),
+                                  border: Border.all(
+                                    color: sel
+                                        ? _cAccent
+                                        : widget.borderColor,
+                                    width: 0.5,
+                                  ),
+                                ),
+                                child: Text(e,
+                                    style: TextStyle(
+                                        color: sel
+                                            ? Colors.white
+                                            : textSecondary,
+                                        fontWeight: FontWeight.w600,
+                                        fontSize: 12)),
+                              ),
+                            );
+                          }).toList(),
+                        ),
+                      ),
+                    ]),
               ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceAround,
-                children: [
-                  _stat('${results.length}', 'Total',   _cAccent, textTertiary),
-                  _divider(widget.borderColor),
-                  _stat('${avg.toStringAsFixed(1)}%', 'Avg', _cGreen, textTertiary),
-                  _divider(widget.borderColor),
-                  _stat('$pass', 'Pass', _cGreen, textTertiary),
-                  _divider(widget.borderColor),
-                  _stat('${results.length - pass}', 'Fail', _cRed, textTertiary),
-                  _divider(widget.borderColor),
-                  _stat('$highest', 'Highest', _cAmber, textTertiary),
-                ],
-              ),
-            ),
 
-          // ── Result list ──────────────────────────────────
-          Expanded(
-            child: ListView.builder(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 80),
-              itemCount: results.length,
-              itemBuilder: (ctx, i) {
-                final r     = results[i];
-                final marks = r['marks']      as int? ?? 0;
-                final total = r['totalMarks'] as int? ?? 100;
-                final pct   = r['percentage'] as int? ?? 0;
-                final name  = r['studentName'] as String? ?? '';
-                final roll  = r['studentRoll']?.toString() ?? '-';
-                final g     = _grade(marks, total);
-
-                return Container(
-                  margin:  const EdgeInsets.only(bottom: 10),
-                  padding: const EdgeInsets.all(14),
+              // ── Stats summary ────────────────────────────────
+              if (results.isNotEmpty)
+                Container(
+                  margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                  padding: const EdgeInsets.symmetric(
+                      vertical: 14, horizontal: 8),
                   decoration: BoxDecoration(
                     color: widget.cardColor,
                     borderRadius: BorderRadius.circular(14),
                     border: Border.all(
-                        color: g.color.withOpacity(0.2), width: 0.5),
+                        color: widget.borderColor, width: 0.5),
                   ),
-                  child: Row(children: [
-                    // Roll number badge instead of rank medal
-                    Container(
-                      width: 38, height: 38,
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceAround,
+                    children: [
+                      _stat('${results.length}', 'Total',   _cAccent, textTertiary),
+                      _divider(widget.borderColor),
+                      _stat('${avg.toStringAsFixed(1)}%', 'Avg', _cGreen, textTertiary),
+                      _divider(widget.borderColor),
+                      _stat('$pass', 'Pass', _cGreen, textTertiary),
+                      _divider(widget.borderColor),
+                      _stat('${results.length - pass}', 'Fail', _cRed, textTertiary),
+                      _divider(widget.borderColor),
+                      _stat('$highest', 'Highest', _cAmber, textTertiary),
+                    ],
+                  ),
+                ),
+
+              // ── Result list ──────────────────────────────────
+              Expanded(
+                child: ListView.builder(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 80),
+                  itemCount: results.length,
+                  itemBuilder: (ctx, i) {
+                    final r     = results[i];
+                    final marks = r['marks']      as int? ?? 0;
+                    final total = r['totalMarks'] as int? ?? 100;
+                    final pct   = r['percentage'] as int? ?? 0;
+                    final name  = r['studentName'] as String? ?? '';
+                    final roll  = r['studentRoll']?.toString() ?? '-';
+                    final g     = _grade(marks, total);
+
+                    return Container(
+                      margin:  const EdgeInsets.only(bottom: 10),
+                      padding: const EdgeInsets.all(14),
                       decoration: BoxDecoration(
-                        color: _cAccent.withOpacity(0.08),
-                        borderRadius: BorderRadius.circular(10),
+                        color: widget.cardColor,
+                        borderRadius: BorderRadius.circular(14),
                         border: Border.all(
-                            color: _cAccent.withOpacity(0.15), width: 0.5),
+                            color: g.color.withOpacity(0.2), width: 0.5),
                       ),
-                      child: Center(
-                        child: Text(roll,
-                            style: TextStyle(
-                                fontWeight: FontWeight.w700,
-                                fontSize: 12,
-                                color: textSecondary)),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                        child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
+                      child: Row(children: [
+                        // Roll number badge instead of rank medal
+                        Container(
+                          width: 38, height: 38,
+                          decoration: BoxDecoration(
+                            color: _cAccent.withOpacity(0.08),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                                color: _cAccent.withOpacity(0.15), width: 0.5),
+                          ),
+                          child: Center(
+                            child: Text(roll,
+                                style: TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 12,
+                                    color: textSecondary)),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                            child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(name,
+                                      style: TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                          fontSize: 14,
+                                          color: textPrimary,
+                                          letterSpacing: -0.2)),
+                                  const SizedBox(height: 5),
+                                  ClipRRect(
+                                    borderRadius: BorderRadius.circular(4),
+                                    child: LinearProgressIndicator(
+                                      value: (pct / 100).clamp(0.0, 1.0),
+                                      minHeight: 5,
+                                      backgroundColor:
+                                      _cAccent.withOpacity(0.08),
+                                      valueColor: AlwaysStoppedAnimation(
+                                          _pctColor(pct.toDouble())),
+                                    ),
+                                  ),
+                                ])),
+                        const SizedBox(width: 12),
+                        Column(
+                            crossAxisAlignment: CrossAxisAlignment.end,
                             children: [
-                              Text(name,
+                              Text('$marks/$total',
                                   style: TextStyle(
                                       fontWeight: FontWeight.w700,
-                                      fontSize: 14,
-                                      color: textPrimary,
-                                      letterSpacing: -0.2)),
-                              const SizedBox(height: 5),
-                              ClipRRect(
-                                borderRadius: BorderRadius.circular(4),
-                                child: LinearProgressIndicator(
-                                  value: (pct / 100).clamp(0.0, 1.0),
-                                  minHeight: 5,
-                                  backgroundColor:
-                                  _cAccent.withOpacity(0.08),
-                                  valueColor: AlwaysStoppedAnimation(
-                                      _pctColor(pct.toDouble())),
-                                ),
-                              ),
-                            ])),
-                    const SizedBox(width: 12),
-                    Column(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          Text('$marks/$total',
-                              style: TextStyle(
-                                  fontWeight: FontWeight.w700,
-                                  fontSize: 15,
-                                  color: textPrimary)),
-                          Text('$pct%',
-                              style: TextStyle(
-                                  fontSize: 12,
-                                  color: _pctColor(pct.toDouble()))),
-                        ]),
-                    const SizedBox(width: 8),
-                    Container(
-                      width: 36, height: 36,
-                      decoration: BoxDecoration(
-                        color: g.color.withOpacity(0.10),
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(
-                            color: g.color.withOpacity(0.3), width: 0.5),
-                      ),
-                      child: Center(
-                        child: Text(g.label,
-                            style: TextStyle(
-                                color: g.color,
-                                fontWeight: FontWeight.w700,
-                                fontSize: 12)),
-                      ),
-                    ),
-                  ]),
-                );
-              },
-            ),
-          ),
-
-          // ── Action buttons ───────────────────────────────
-          if (results.isNotEmpty)
-            Container(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-              decoration: BoxDecoration(
-                color: widget.cardColor,
-                border: Border(
-                    top: BorderSide(
-                        color: widget.borderColor, width: 0.5)),
-              ),
-              child: Column(children: [
-                // Row 1: Export PDF + Share PDF on WhatsApp
-                Row(children: [
-                  Expanded(
-                    child: SizedBox(
-                      height: 50,
-                      child: ElevatedButton.icon(
-                        icon:  const Icon(
-                            Icons.picture_as_pdf_outlined, size: 18),
-                        label: const Text('Export PDF',
-                            style: TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w700)),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: _cAccent,
-                          foregroundColor: Colors.white,
-                          elevation: 0,
-                          shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(14)),
+                                      fontSize: 15,
+                                      color: textPrimary)),
+                              Text('$pct%',
+                                  style: TextStyle(
+                                      fontSize: 12,
+                                      color: _pctColor(pct.toDouble()))),
+                            ]),
+                        const SizedBox(width: 8),
+                        Container(
+                          width: 36, height: 36,
+                          decoration: BoxDecoration(
+                            color: g.color.withOpacity(0.10),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                                color: g.color.withOpacity(0.3), width: 0.5),
+                          ),
+                          child: Center(
+                            child: Text(g.label,
+                                style: TextStyle(
+                                    color: g.color,
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 12)),
+                          ),
                         ),
-                        onPressed: () => widget.onPdf(results),
-                      ),
-                    ),
+                      ]),
+                    );
+                  },
+                ),
+              ),
+
+              // ── Action buttons ───────────────────────────────
+              if (results.isNotEmpty)
+                Container(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                  decoration: BoxDecoration(
+                    color: widget.cardColor,
+                    border: Border(
+                        top: BorderSide(
+                            color: widget.borderColor, width: 0.5)),
                   ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: SizedBox(
+                  child: Column(children: [
+                    // Row 1: Export PDF + Share PDF on WhatsApp
+                    Row(children: [
+                      Expanded(
+                        child: SizedBox(
+                          height: 50,
+                          child: ElevatedButton.icon(
+                            icon:  const Icon(
+                                Icons.picture_as_pdf_outlined, size: 18),
+                            label: const Text('Export PDF',
+                                style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w700)),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: _cAccent,
+                              foregroundColor: Colors.white,
+                              elevation: 0,
+                              shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(14)),
+                            ),
+                            onPressed: () => widget.onPdf(results),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: SizedBox(
+                          height: 50,
+                          child: ElevatedButton.icon(
+                            icon: _sharing
+                                ? const SizedBox(
+                                width: 16, height: 16,
+                                child: CircularProgressIndicator(
+                                    color: Colors.white, strokeWidth: 2))
+                                : const Icon(Icons.share_rounded, size: 18),
+                            label: Text(
+                                _sharing ? 'Sharing…' : 'WhatsApp PDF',
+                                style: const TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w700)),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: _cWAGreen,
+                              foregroundColor: Colors.white,
+                              elevation: 0,
+                              shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(14)),
+                            ),
+                            onPressed: _sharing
+                                ? null
+                                : () async {
+                              setState(() => _sharing = true);
+                              await widget.onShare(results);
+                              if (mounted) {
+                                setState(() => _sharing = false);
+                              }
+                            },
+                          ),
+                        ),
+                      ),
+                    ]),
+                    const SizedBox(height: 10),
+                    // Row 2: Bulk Message Parents
+                    SizedBox(
+                      width: double.infinity,
                       height: 50,
                       child: ElevatedButton.icon(
-                        icon: _sharing
-                            ? const SizedBox(
-                            width: 16, height: 16,
-                            child: CircularProgressIndicator(
-                                color: Colors.white, strokeWidth: 2))
-                            : const Icon(Icons.share_rounded, size: 18),
+                        icon:  const Icon(Icons.send_rounded),
                         label: Text(
-                            _sharing ? 'Sharing…' : 'WhatsApp PDF',
+                            'Bulk Message Parents (${results.length})',
                             style: const TextStyle(
                                 fontSize: 14,
                                 fontWeight: FontWeight.w700)),
@@ -1453,45 +1520,15 @@ class _ResultsTabState extends State<_ResultsTab> {
                           shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(14)),
                         ),
-                        onPressed: _sharing
-                            ? null
-                            : () async {
-                          setState(() => _sharing = true);
-                          await widget.onShare(results);
-                          if (mounted) {
-                            setState(() => _sharing = false);
-                          }
-                        },
+                        onPressed: () =>
+                            _showBulkMessageSheet(context, results),
                       ),
                     ),
-                  ),
-                ]),
-                const SizedBox(height: 10),
-                // Row 2: Bulk Message Parents
-                SizedBox(
-                  width: double.infinity,
-                  height: 50,
-                  child: ElevatedButton.icon(
-                    icon:  const Icon(Icons.send_rounded),
-                    label: Text(
-                        'Bulk Message Parents (${results.length})',
-                        style: const TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w700)),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: _cWAGreen,
-                      foregroundColor: Colors.white,
-                      elevation: 0,
-                      shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14)),
-                    ),
-                    onPressed: () =>
-                        _showBulkMessageSheet(context, results),
-                  ),
+                  ]),
                 ),
-              ]),
-            ),
-        ]);
+            ]);
+          },
+        );
       },
     );
   }
@@ -1530,223 +1567,239 @@ class _AnalyticsTab extends StatelessWidget {
     final textTertiary  = isDark ? Colors.white30 : const Color(0xFF9CA3AF);
 
     return StreamBuilder<QuerySnapshot>(
-      stream: UserService.userCollection('marks')
-          .where('class',   isEqualTo: cls)
-          .where('subject', isEqualTo: subject)
-          .snapshots(),
-      builder: (ctx, snap) {
-        if (!snap.hasData) {
-          return const Center(
-              child: CircularProgressIndicator(color: _cAccent));
+      stream: UserService.userCollection('students').snapshots(),
+      builder: (context, studentSnap) {
+        if (studentSnap.hasError) {
+          return const Center(child: Text('Unable to load student details'));
         }
+        if (!studentSnap.hasData) {
+          return const Center(child: CircularProgressIndicator(color: _cAccent));
+        }
+        final students = <String, Map<String, dynamic>>{
+          for (final doc in studentSnap.data!.docs)
+            doc.id: Map<String, dynamic>.from(doc.data() as Map),
+        };
+        return StreamBuilder<QuerySnapshot>(
+          stream: UserService.userCollection('marks')
+              .where('class',   isEqualTo: cls)
+              .where('subject', isEqualTo: subject)
+              .snapshots(),
+          builder: (ctx, snap) {
+            if (!snap.hasData) {
+              return const Center(
+                  child: CircularProgressIndicator(color: _cAccent));
+            }
 
-        final docs = snap.data!.docs;
-        if (docs.isEmpty) {
-          return Center(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(20),
-                  decoration: BoxDecoration(
-                    color: _cAccent.withOpacity(0.08),
-                    shape: BoxShape.circle,
-                  ),
-                  child: Icon(Icons.analytics_rounded,
-                      size: 48, color: _cAccent.withOpacity(0.5)),
+            final docs = snap.data!.docs;
+            if (docs.isEmpty) {
+              return Center(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(20),
+                      decoration: BoxDecoration(
+                        color: _cAccent.withOpacity(0.08),
+                        shape: BoxShape.circle,
+                      ),
+                      child: Icon(Icons.analytics_rounded,
+                          size: 48, color: _cAccent.withOpacity(0.5)),
+                    ),
+                    const SizedBox(height: 16),
+                    Text('No data for $cls – $subject',
+                        style: TextStyle(color: textTertiary, fontSize: 14)),
+                  ],
                 ),
-                const SizedBox(height: 16),
-                Text('No data for $cls – $subject',
-                    style: TextStyle(color: textTertiary, fontSize: 14)),
-              ],
-            ),
-          );
-        }
+              );
+            }
 
-        final Map<String, List<Map<String, dynamic>>> byStudent = {};
-        for (final d in docs) {
-          final data = d.data() as Map<String, dynamic>;
-          final sid  = data['studentId'] as String;
-          byStudent.putIfAbsent(sid, () => []).add(data);
-        }
+            final Map<String, List<Map<String, dynamic>>> byStudent = {};
+            for (final d in docs) {
+              final data = _currentStudentDetails(
+                  Map<String, dynamic>.from(d.data() as Map), students);
+              final sid  = data['studentId'] as String;
+              byStudent.putIfAbsent(sid, () => []).add(data);
+            }
 
-        final analytics = byStudent.entries.map((e) {
-          final records = e.value;
-          final name  = records.first['studentName'] as String? ?? '';
-          final avg   = records
-              .map((r) => (r['percentage'] as int? ?? 0))
-              .reduce((a, b) => a + b) /
-              records.length;
-          final best  = records
-              .map((r) => r['percentage'] as int? ?? 0)
-              .reduce((a, b) => a > b ? a : b);
-          final worst = records
-              .map((r) => r['percentage'] as int? ?? 0)
-              .reduce((a, b) => a < b ? a : b);
-          return {
-            'name': name, 'avg': avg,
-            'best': best, 'worst': worst,
-            'count': records.length
-          };
-        }).toList()
-          ..sort((a, b) =>
-              (b['avg'] as double).compareTo(a['avg'] as double));
+            final analytics = byStudent.entries.map((e) {
+              final records = e.value;
+              final name  = records.first['studentName'] as String? ?? '';
+              final avg   = records
+                  .map((r) => (r['percentage'] as int? ?? 0))
+                  .reduce((a, b) => a + b) /
+                  records.length;
+              final best  = records
+                  .map((r) => r['percentage'] as int? ?? 0)
+                  .reduce((a, b) => a > b ? a : b);
+              final worst = records
+                  .map((r) => r['percentage'] as int? ?? 0)
+                  .reduce((a, b) => a < b ? a : b);
+              return {
+                'name': name, 'avg': avg,
+                'best': best, 'worst': worst,
+                'count': records.length
+              };
+            }).toList()
+              ..sort((a, b) =>
+                  (b['avg'] as double).compareTo(a['avg'] as double));
 
-        final classAvg = analytics.isEmpty
-            ? 0.0
-            : analytics
-            .map((a) => a['avg'] as double)
-            .reduce((a, b) => a + b) /
-            analytics.length;
+            final classAvg = analytics.isEmpty
+                ? 0.0
+                : analytics
+                .map((a) => a['avg'] as double)
+                .reduce((a, b) => a + b) /
+                analytics.length;
 
-        return SingleChildScrollView(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // ── Class average banner ─────────────────────
-              Container(
-                padding: const EdgeInsets.all(20),
-                decoration: BoxDecoration(
-                  color: _cAccent,
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                child: Row(children: [
-                  Expanded(
-                      child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+            return SingleChildScrollView(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // ── Class average banner ─────────────────────
+                  Container(
+                    padding: const EdgeInsets.all(20),
+                    decoration: BoxDecoration(
+                      color: _cAccent,
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: Row(children: [
+                      Expanded(
+                          child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text('CLASS AVERAGE',
+                                    style: TextStyle(
+                                        color: Colors.white60,
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w600,
+                                        letterSpacing: 0.8)),
+                                const SizedBox(height: 4),
+                                Text('${classAvg.toStringAsFixed(1)}%',
+                                    style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 32,
+                                        fontWeight: FontWeight.w700,
+                                        letterSpacing: -0.5)),
+                                Text('$cls  •  $subject',
+                                    style: const TextStyle(
+                                        color: Colors.white60, fontSize: 12)),
+                              ])),
+                      Column(
+                          crossAxisAlignment: CrossAxisAlignment.end,
                           children: [
-                            const Text('CLASS AVERAGE',
-                                style: TextStyle(
-                                    color: Colors.white60,
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.w600,
-                                    letterSpacing: 0.8)),
-                            const SizedBox(height: 4),
-                            Text('${classAvg.toStringAsFixed(1)}%',
+                            Text('${analytics.length}',
                                 style: const TextStyle(
                                     color: Colors.white,
-                                    fontSize: 32,
-                                    fontWeight: FontWeight.w700,
-                                    letterSpacing: -0.5)),
-                            Text('$cls  •  $subject',
-                                style: const TextStyle(
-                                    color: Colors.white60, fontSize: 12)),
-                          ])),
-                  Column(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        Text('${analytics.length}',
-                            style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 28,
-                                fontWeight: FontWeight.w700)),
-                        const Text('Students',
-                            style: TextStyle(
-                                color: Colors.white60, fontSize: 12)),
-                      ]),
-                ]),
-              ),
-
-              const SizedBox(height: 20),
-
-              Text('Student Performance',
-                  style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w700,
-                      color: textPrimary,
-                      letterSpacing: -0.2)),
-
-              const SizedBox(height: 12),
-
-              ...analytics.asMap().entries.map((e) {
-                final i     = e.key;
-                final a     = e.value;
-                final avg   = a['avg']   as double;
-                final name  = a['name']  as String;
-                final best  = a['best']  as int;
-                final worst = a['worst'] as int;
-                final cnt   = a['count'] as int;
-                final col   = _pctColor(avg);
-
-                return Container(
-                  margin:  const EdgeInsets.only(bottom: 10),
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    color: cardColor,
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(
-                        color: col.withOpacity(0.2), width: 0.5),
-                  ),
-                  child: Column(children: [
-                    Row(children: [
-                      Container(
-                        width: 28, height: 28,
-                        decoration: BoxDecoration(
-                          color: i == 0
-                              ? const Color(0xFFFFD700)
-                              : i == 1
-                              ? const Color(0xFFC0C0C0)
-                              : i == 2
-                              ? const Color(0xFFCD7F32)
-                              : _cAccent.withOpacity(0.10),
-                          shape: BoxShape.circle,
-                        ),
-                        child: Center(
-                            child: Text('${i + 1}',
+                                    fontSize: 28,
+                                    fontWeight: FontWeight.w700)),
+                            const Text('Students',
                                 style: TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w700,
-                                    color: i < 3
-                                        ? Colors.white
-                                        : textSecondary))),
+                                    color: Colors.white60, fontSize: 12)),
+                          ]),
+                    ]),
+                  ),
+
+                  const SizedBox(height: 20),
+
+                  Text('Student Performance',
+                      style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          color: textPrimary,
+                          letterSpacing: -0.2)),
+
+                  const SizedBox(height: 12),
+
+                  ...analytics.asMap().entries.map((e) {
+                    final i     = e.key;
+                    final a     = e.value;
+                    final avg   = a['avg']   as double;
+                    final name  = a['name']  as String;
+                    final best  = a['best']  as int;
+                    final worst = a['worst'] as int;
+                    final cnt   = a['count'] as int;
+                    final col   = _pctColor(avg);
+
+                    return Container(
+                      margin:  const EdgeInsets.only(bottom: 10),
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: cardColor,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                            color: col.withOpacity(0.2), width: 0.5),
                       ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                          child: Text(name,
+                      child: Column(children: [
+                        Row(children: [
+                          Container(
+                            width: 28, height: 28,
+                            decoration: BoxDecoration(
+                              color: i == 0
+                                  ? const Color(0xFFFFD700)
+                                  : i == 1
+                                  ? const Color(0xFFC0C0C0)
+                                  : i == 2
+                                  ? const Color(0xFFCD7F32)
+                                  : _cAccent.withOpacity(0.10),
+                              shape: BoxShape.circle,
+                            ),
+                            child: Center(
+                                child: Text('${i + 1}',
+                                    style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w700,
+                                        color: i < 3
+                                            ? Colors.white
+                                            : textSecondary))),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                              child: Text(name,
+                                  style: TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 14,
+                                      color: textPrimary,
+                                      letterSpacing: -0.2))),
+                          Text('${avg.toStringAsFixed(1)}%',
                               style: TextStyle(
                                   fontWeight: FontWeight.w700,
-                                  fontSize: 14,
-                                  color: textPrimary,
-                                  letterSpacing: -0.2))),
-                      Text('${avg.toStringAsFixed(1)}%',
-                          style: TextStyle(
-                              fontWeight: FontWeight.w700,
-                              fontSize: 15,
-                              color: col)),
-                    ]),
-                    const SizedBox(height: 10),
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(4),
-                      child: LinearProgressIndicator(
-                        value: (avg / 100).clamp(0.0, 1.0),
-                        minHeight: 6,
-                        backgroundColor: _cAccent.withOpacity(0.08),
-                        valueColor: AlwaysStoppedAnimation(col),
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    Row(children: [
-                      _chip('$cnt exams', _cAccent),
-                      const SizedBox(width: 6),
-                      _chip('Best $best%', _cGreen),
-                      const SizedBox(width: 6),
-                      _chip('Worst $worst%',
-                          worst < 35 ? _cRed : _cAmber),
-                      if (avg < 35) ...[
-                        const Spacer(),
-                        const Text('⚠️ Failing',
-                            style: TextStyle(
-                                fontSize: 11,
-                                color: _cRed,
-                                fontWeight: FontWeight.w600)),
-                      ],
-                    ]),
-                  ]),
-                );
-              }),
-            ],
-          ),
+                                  fontSize: 15,
+                                  color: col)),
+                        ]),
+                        const SizedBox(height: 10),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(4),
+                          child: LinearProgressIndicator(
+                            value: (avg / 100).clamp(0.0, 1.0),
+                            minHeight: 6,
+                            backgroundColor: _cAccent.withOpacity(0.08),
+                            valueColor: AlwaysStoppedAnimation(col),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        Row(children: [
+                          _chip('$cnt exams', _cAccent),
+                          const SizedBox(width: 6),
+                          _chip('Best $best%', _cGreen),
+                          const SizedBox(width: 6),
+                          _chip('Worst $worst%',
+                              worst < 35 ? _cRed : _cAmber),
+                          if (avg < 35) ...[
+                            const Spacer(),
+                            const Text('⚠️ Failing',
+                                style: TextStyle(
+                                    fontSize: 11,
+                                    color: _cRed,
+                                    fontWeight: FontWeight.w600)),
+                          ],
+                        ]),
+                      ]),
+                    );
+                  }),
+                ],
+              ),
+            );
+          },
         );
       },
     );

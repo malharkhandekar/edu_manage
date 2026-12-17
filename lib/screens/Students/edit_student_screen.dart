@@ -1,7 +1,7 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
+import 'dart:async';
+
 import 'package:flutter/material.dart';
-import '../../services/encryption_service.dart';
-import '../../local/hive_service.dart';
+import '../../services/user_services.dart';
 
 class EditStudentScreen extends StatefulWidget {
   final String id;
@@ -63,6 +63,8 @@ class _EditStudentScreenState extends State<EditStudentScreen> {
   }
 
   Future<void> updateStudent() async {
+    if (_isLoading) return;
+
     if (nameController.text.trim().isEmpty || rollController.text.trim().isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -74,58 +76,55 @@ class _EditStudentScreenState extends State<EditStudentScreen> {
     }
 
     setState(() => _isLoading = true);
+    Timer? pendingTimer;
 
     try {
-      await HiveService.saveStudent(
-        widget.id,
-        {
-
-          "name": nameController.text.trim(),
-
-          "roll": rollController.text.trim(),
-
-          "parent": parentController.text.trim(),
-
-          "phone": phoneController.text.trim(),
-
-          "class": selectedClass,
-
-        },
-      );
-
-// Optional cloud backup after local save
-      await FirebaseFirestore.instance
-          .collection("students")
+      final roll = rollController.text.trim();
+      final write = UserService.userCollection("students")
           .doc(widget.id)
           .update({
-
-        "name": await EncryptionService.encryptText(
-            nameController.text.trim()),
-
-        "roll": await EncryptionService.encryptText(
-            rollController.text.trim()),
-
-        "parent": await EncryptionService.encryptText(
-            parentController.text.trim()),
-
-        "phone": await EncryptionService.encryptText(
-            phoneController.text.trim()),
-
-        "class": await EncryptionService.encryptText(
-            selectedClass),
+        "name": nameController.text.trim(),
+        "roll": int.tryParse(roll) ?? roll,
+        "parent": parentController.text.trim(),
+        "phone": phoneController.text.trim(),
+        "class": selectedClass,
       });
 
-      if (mounted) Navigator.pop(context);
-    } catch (e) {
-      setState(() => _isLoading = false);
-      if (mounted) {
+      // Notify the user about a slow write without treating it as success.
+      pendingTimer = Timer(const Duration(seconds: 6), () {
+        if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text("Update failed: $e"),
-            backgroundColor: Colors.red,
+          const SnackBar(
+            content: Text("Sync pending. Waiting for Firebase confirmation."),
+            backgroundColor: Colors.orange,
           ),
         );
-      }
+      });
+
+      // Firestore may queue this write offline. Wait for acknowledgement.
+      await write;
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text("Student updated and synced successfully."),
+          backgroundColor: Colors.green,
+        ),
+      );
+      Navigator.pop(context, true);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text("Update failed: $e"),
+          backgroundColor: Colors.red,
+        ),
+      );
+    } finally {
+      pendingTimer?.cancel();
+      if (mounted) setState(() => _isLoading = false);
     }
   }
 

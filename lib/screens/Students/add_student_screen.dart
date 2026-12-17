@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -51,19 +53,30 @@ class _AddStudentScreenState extends State<AddStudentScreen> {
         subject, () => TextEditingController());
   }
 
-  Future<int> generateRollNo() async {
+  // Highest roll in the class + 1, so a deleted number is never reused
+  // while a higher one exists.
+  int _nextRoll(QuerySnapshot data) {
+    var highest = 0;
+    for (final doc in data.docs) {
+      final map = doc.data() as Map<String, dynamic>;
+      final roll = int.tryParse('${map['roll']}') ?? 0;
+      if (roll > highest) highest = roll;
+    }
+    return highest + 1;
+  }
+
+  Future<int> generateRollNo(String studentClass) async {
+    final query = UserService.userCollection("students")
+        .where("class", isEqualTo: studentClass);
     try {
-      final data = await UserService.userCollection("students")
-          .where("class", isEqualTo: selectedClass)
+      final data = await query
           .get(const GetOptions(source: Source.server))
           .timeout(const Duration(seconds: 6));
-      return data.docs.length + 1;
+      return _nextRoll(data);
     } catch (_) {
       try {
-        final data = await UserService.userCollection("students")
-            .where("class", isEqualTo: selectedClass)
-            .get(const GetOptions(source: Source.cache));
-        return data.docs.length + 1;
+        final data = await query.get(const GetOptions(source: Source.cache));
+        return _nextRoll(data);
       } catch (_) {
         return DateTime.now().millisecondsSinceEpoch % 100000;
       }
@@ -93,35 +106,42 @@ class _AddStudentScreenState extends State<AddStudentScreen> {
       }
     }
 
+    final studentClass = selectedClass;
+    final data = <String, dynamic>{
+      "name": nameController.text.trim(),
+      "class": studentClass,
+      "parent": parentController.text.trim(),
+      "phone": phoneController.text.trim(),
+      "subjects": List<String>.of(selectedSubjects),
+      "subjectFees": Map<String, int>.of(subjectFees),
+      "discount": discount,
+      "fees": finalFees,
+      "pendingFees": finalFees,
+      "userId": UserService.uid,
+      "createdAt": FieldValue.serverTimestamp(),
+    };
     setState(() => loading = true);
+    Timer? pendingTimer;
 
     try {
-      final rollNo = await generateRollNo();
-      final studentId =
-      '${UserService.uid}_${selectedClass}_$rollNo'
-          .replaceAll(' ', '_');
-
-      UserService.userCollection("students")
-          .doc(studentId)
-          .set({
-        "studentId"  : studentId,
-        "name"       : nameController.text.trim(),
-        "roll"       : rollNo,
-        "class"      : selectedClass,
-        "parent"     : parentController.text.trim(),
-        "phone"      : phoneController.text.trim(),
-        "subjects"   : selectedSubjects,
-        "subjectFees": subjectFees,
-        "discount"   : discount,
-        "fees"       : finalFees,
-        "pendingFees": finalFees,
-        "userId"     : UserService.uid,
-        "createdAt"  : FieldValue.serverTimestamp(),
-      });
-
+      final rollNo = await generateRollNo(studentClass);
       if (!mounted) return;
+      // A new unique ID every time, so no student can replace another.
+      final studentRef = UserService.userCollection("students").doc();
+      final studentId = studentRef.id;
 
-      setState(() => loading = false);
+      final write = studentRef.set({
+        ...data,
+        "studentId": studentId,
+        "roll": rollNo,
+      });
+      pendingTimer = Timer(const Duration(seconds: 6), () {
+        if (mounted) _snack("Sync pending. Waiting for Firebase confirmation.");
+      });
+      await write;
+      pendingTimer.cancel();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
 
       await showDialog(
         context: context,
@@ -134,7 +154,7 @@ class _AddStudentScreenState extends State<AddStudentScreen> {
             SizedBox(width: 10),
             Text("Success"),
           ]),
-          content: const Text("Student saved successfully ✅"),
+          content: const Text("Student saved and synced successfully ✅"),
           actions: [
             ElevatedButton(
               onPressed: () => Navigator.of(ctx).pop(),
@@ -144,13 +164,15 @@ class _AddStudentScreenState extends State<AddStudentScreen> {
         ),
       );
 
+      if (!mounted) return;
       _clearForm();
-      if (mounted) Navigator.of(context).pop();
+      Navigator.of(context).pop();
 
     } catch (e) {
       if (!mounted) return;
       _snack("Error: $e");
     } finally {
+      pendingTimer?.cancel();
       if (mounted) setState(() => loading = false);
     }
   }
