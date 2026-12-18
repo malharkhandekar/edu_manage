@@ -1,0 +1,8 @@
+node_modules/
+.env
+.env.*
+*.pem
+*serviceAccount*.json
+*service-account*.json
+*adminsdk*.json
+firebase-debug.log

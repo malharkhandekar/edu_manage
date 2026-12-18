@@ -1,0 +1,13 @@
+{
+  "functions": [
+    {
+      "source": "teacher_functions",
+      "codebase": "erp-accounts",
+      "runtime": "nodejs22"
+    }
+  ],
+  "firestore": {
+    "rules": "firestore.erp-production.rules",
+    "indexes": "firestore.erp-indexes.json"
+  }
+}

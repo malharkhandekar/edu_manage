@@ -1,0 +1,68 @@
+rules_version = '2';
+// ERP V2 candidate. Test on isolated emulator and a staging project before live.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+    function owner(uid) {
+      return signedIn()
+        && request.auth.uid == uid
+        && request.auth.token.email is string
+        && !request.auth.token.email.matches('(?i).*@login[.]edumanage[.]invalid$')
+        && !exists(/databases/$(database)/documents/portal_access/$(uid));
+    }
+    function registeredOwner(uid) {
+      return owner(uid)
+        && exists(/databases/$(database)/documents/users/$(uid))
+        && get(/databases/$(database)/documents/users/$(uid)).data.uid == uid
+        && get(/databases/$(database)/documents/users/$(uid)).data.role in ['admin', 'owner'];
+    }
+    function ownerIdentity(uid) {
+      return request.resource.data.uid == uid
+        && request.resource.data.role in ['admin', 'owner'];
+    }
+    match /users/{uid} {
+      allow get: if owner(uid);
+      allow list: if false;
+      allow create: if owner(uid) && ownerIdentity(uid);
+      // Existing profiles may be edited only without changing authorization fields.
+      allow update: if owner(uid)
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['uid','role']);
+      allow delete: if false;
+      match /teachers/{teacherUid} {
+        allow read: if registeredOwner(uid);
+        allow write: if false;
+      }
+      match /{collection}/{document} {
+        // No wildcard that grants access to arbitrary server-owned collections.
+        allow read, write: if registeredOwner(uid) && collection in
+          ['students','attendance','fees','marks','roll_counters','profile','backup_meta','backup_data'];
+      }
+      match /sync_operations/{opId} {
+        allow read, create: if registeredOwner(uid);
+        allow update, delete: if false;
+      }
+    }
+    match /portal_access/{uid} {
+      // Role gate needs only its own server-issued membership. Client may not
+      // change a role, owner, new-password flag, permissions or active state.
+      allow get: if signedIn() && request.auth.uid == uid;
+      allow list, create, update, delete: if false;
+    }
+    match /portal_internal/{document=**} {
+      allow read, write: if false;
+    }
+    match /erp_reminder_settings/{uid} {
+      allow read, write: if false;
+    }
+    // erp_timetable, erp_announcements and erp_meta are NOT in the owner
+    // collection allowlist. All new writes and reads use authorized callables.
+    match /portal_institute_codes/{code} {
+      allow read, write: if false;
+    }
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

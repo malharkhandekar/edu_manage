@@ -9,11 +9,25 @@ class PortalIdentity {
   static const managedDomain = 'login.edumanage.invalid';
 
   static final _idPattern = RegExp(r'^EDU-([TS])-[A-Z0-9]{12}$');
+  static final _aliasPattern = RegExp(
+      r'^([a-z][a-z0-9]{0,19})\.([0-9]{4,6})@([a-z][a-z0-9]{1,11})(?:\.com)?$',
+      caseSensitive: false);
+  static final _aliasEmailPattern = RegExp(
+      r'^s\.([a-z][a-z0-9]{0,19})\.([0-9]{4,6})\.([a-z][a-z0-9]{1,11})$');
 
-  static String normalize(String id) => id.trim().toUpperCase();
+  static String normalize(String id) {
+    final text = id.trim();
+    final m = _aliasPattern.firstMatch(text);
+    if (m != null) {
+      return '${m.group(1)!.toLowerCase()}.${m.group(2)}@${m.group(3)!.toUpperCase()}';
+    }
+    return text.toUpperCase();
+  }
 
   static PortalRole? roleForId(String id) {
-    final match = _idPattern.firstMatch(normalize(id));
+    final normalized = normalize(id);
+    if (_aliasPattern.hasMatch(normalized)) return PortalRole.student;
+    final match = _idPattern.firstMatch(normalized);
     if (match == null) return null;
     return match.group(1) == 'T' ? PortalRole.teacher : PortalRole.student;
   }
@@ -23,16 +37,26 @@ class PortalIdentity {
 
   static String? idForEmail(String? email) {
     if (!isManagedEmail(email)) return null;
-    final normalized = normalize(email!.trim().split('@').first);
-    return roleForId(normalized) != null ? normalized : null;
+    final local = email!.trim().toLowerCase().split('@').first;
+    final alias = _aliasEmailPattern.firstMatch(local);
+    if (alias != null) {
+      return '${alias.group(1)}.${alias.group(2)}@${alias.group(3)!.toUpperCase()}';
+    }
+    final normalized = local.toUpperCase();
+    return _idPattern.hasMatch(normalized) ? normalized : null;
   }
 
   static String? emailForId(String id, PortalRole selectedRole) {
     final normalized = normalize(id);
     if (selectedRole == PortalRole.owner ||
         roleForId(normalized) != selectedRole) return null;
+    final alias = _aliasPattern.firstMatch(normalized);
+    if (alias != null) {
+      return 's.${alias.group(1)!.toLowerCase()}.${alias.group(2)}.${alias.group(3)!.toLowerCase()}@$managedDomain';
+    }
     return '${normalized.toLowerCase()}@$managedDomain';
   }
+
 }
 
 /// A managed user's link, validated against the signed-in Auth identity.

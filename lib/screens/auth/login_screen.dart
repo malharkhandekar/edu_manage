@@ -17,7 +17,7 @@ class _LoginScreenState extends State<LoginScreen>
   final _formKey = GlobalKey<FormState>();
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
-  final AuthService _authService = AuthService();
+  late final AuthService _authService = AuthService();
 
   PortalRole _role = PortalRole.owner;
   bool get _isOwner => _role == PortalRole.owner;
@@ -151,7 +151,7 @@ class _LoginScreenState extends State<LoginScreen>
       backgroundColor: const Color(0xFF0A0A14),
       body: Stack(
         children: [
-          // ── Animated orb 1 (purple) ───────────────────
+          // Ã¢â€â‚¬Ã¢â€â‚¬ Animated orb 1 (purple) Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
           AnimatedBuilder(
             animation: _orb1Anim,
             builder: (_, __) => Positioned(
@@ -173,7 +173,7 @@ class _LoginScreenState extends State<LoginScreen>
             ),
           ),
 
-          // ── Animated orb 2 (violet) ───────────────────
+          // Ã¢â€â‚¬Ã¢â€â‚¬ Animated orb 2 (violet) Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
           AnimatedBuilder(
             animation: _orb2Anim,
             builder: (_, __) => Positioned(
@@ -195,12 +195,12 @@ class _LoginScreenState extends State<LoginScreen>
             ),
           ),
 
-          // ── Dot grid pattern ──────────────────────────
+          // Ã¢â€â‚¬Ã¢â€â‚¬ Dot grid pattern Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
           Positioned.fill(
             child: CustomPaint(painter: _DotGridPainter()),
           ),
 
-          // ── Main content ──────────────────────────────
+          // Ã¢â€â‚¬Ã¢â€â‚¬ Main content Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
           SafeArea(
             child: FadeTransition(
               opacity: _fadeAnim,
@@ -214,7 +214,7 @@ class _LoginScreenState extends State<LoginScreen>
                       constraints: const BoxConstraints(maxWidth: 400),
                       child: Column(
                         children: [
-                          // ── Logo badge ────────────────
+                          // Ã¢â€â‚¬Ã¢â€â‚¬ Logo badge Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
                           Container(
                             width: 72,
                             height: 72,
@@ -243,7 +243,7 @@ class _LoginScreenState extends State<LoginScreen>
 
                           const SizedBox(height: 20),
 
-                          // ── App name ──────────────────
+                          // Ã¢â€â‚¬Ã¢â€â‚¬ App name Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
                           const Text(
                             "EduManage",
                             style: TextStyle(
@@ -266,7 +266,7 @@ class _LoginScreenState extends State<LoginScreen>
 
                           const SizedBox(height: 36),
 
-                          // ── Glass card ────────────────
+                          // Ã¢â€â‚¬Ã¢â€â‚¬ Glass card Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
                           Container(
                             padding: const EdgeInsets.all(28),
                             decoration: BoxDecoration(
@@ -352,7 +352,7 @@ class _LoginScreenState extends State<LoginScreen>
                                   _buildField(
                                     controller: _emailController,
                                     hint: _isOwner ? "you@example.com" :
-                                        _role == PortalRole.teacher ? "EDU-T-XXXXXXXXXXXX" : "EDU-S-XXXXXXXXXXXX",
+                                        _role == PortalRole.teacher ? "EDU-T-XXXXXXXXXXXX" : "malhar.0001@MA",
                                     icon: _isOwner ? Icons.email_outlined : Icons.badge_outlined,
                                     keyboardType: _isOwner ? TextInputType.emailAddress : TextInputType.text,
                                     validator: (v) {
@@ -379,7 +379,7 @@ class _LoginScreenState extends State<LoginScreen>
                                   const SizedBox(height: 8),
                                   _buildField(
                                     controller: _passwordController,
-                                    hint: "••••••••",
+                                    hint: "Ã¢â‚¬Â¢Ã¢â‚¬Â¢Ã¢â‚¬Â¢Ã¢â‚¬Â¢Ã¢â‚¬Â¢Ã¢â‚¬Â¢Ã¢â‚¬Â¢Ã¢â‚¬Â¢",
                                     icon: Icons.lock_outline_rounded,
                                     obscure: _obscurePassword,
                                     suffixIcon: IconButton(
@@ -484,8 +484,7 @@ class _LoginScreenState extends State<LoginScreen>
 
                                   // Sign up link
                                   Center(
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
+                                    child: Wrap(alignment: WrapAlignment.center, crossAxisAlignment: WrapCrossAlignment.center, runSpacing: 4,
                                       children: [
                                         Text(
                                           "Don't have an account? ",
@@ -532,7 +531,7 @@ class _LoginScreenState extends State<LoginScreen>
     );
   }
 
-  // ── Label ─────────────────────────────────────────────────
+  // Ã¢â€â‚¬Ã¢â€â‚¬ Label Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
   Widget _buildLabel(String text) {
     return Text(
       text,
@@ -545,7 +544,7 @@ class _LoginScreenState extends State<LoginScreen>
     );
   }
 
-  // ── Text field ────────────────────────────────────────────
+  // Ã¢â€â‚¬Ã¢â€â‚¬ Text field Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
   Widget _buildField({
     required TextEditingController controller,
     required String hint,
@@ -603,7 +602,7 @@ class _LoginScreenState extends State<LoginScreen>
     );
   }
 
-  // ── Primary button ────────────────────────────────────────
+  // Ã¢â€â‚¬Ã¢â€â‚¬ Primary button Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
   Widget _buildPrimaryButton({
     required String label,
     required bool loading,
@@ -662,13 +661,13 @@ class _LoginScreenState extends State<LoginScreen>
     );
   }
 
-  // ── Google button ─────────────────────────────────────────
+  // Ã¢â€â‚¬Ã¢â€â‚¬ Google button Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
   Widget _buildGoogleButton() {
     return GestureDetector(
       onTap: _googleLoading ? null : _signInWithGoogle,
       child: Container(
         width: double.infinity,
-        height: 54,
+        constraints: const BoxConstraints(minHeight: 54), padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
         decoration: BoxDecoration(
           color: const Color(0xFF0F0F1A).withOpacity(0.5),
           borderRadius: BorderRadius.circular(16),
@@ -683,11 +682,7 @@ class _LoginScreenState extends State<LoginScreen>
             child: CircularProgressIndicator(
                 color: Color(0xFF6C63FF), strokeWidth: 2.5),
           )
-              : Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              _GoogleLogo(),
-              const SizedBox(width: 12),
+              : Wrap(alignment: WrapAlignment.center, crossAxisAlignment: WrapCrossAlignment.center, spacing: 12, runSpacing: 4, children: [_GoogleLogo(),
               Text(
                 "Continue with Google",
                 style: TextStyle(
@@ -704,7 +699,7 @@ class _LoginScreenState extends State<LoginScreen>
   }
 }
 
-// ── Dot grid background painter ───────────────────────────────
+// Ã¢â€â‚¬Ã¢â€â‚¬ Dot grid background painter Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
 class _DotGridPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
@@ -723,7 +718,7 @@ class _DotGridPainter extends CustomPainter {
   bool shouldRepaint(_DotGridPainter old) => false;
 }
 
-// ── Google logo ───────────────────────────────────────────────
+// Ã¢â€â‚¬Ã¢â€â‚¬ Google logo Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
 class _GoogleLogo extends StatelessWidget {
   @override
   Widget build(BuildContext context) {

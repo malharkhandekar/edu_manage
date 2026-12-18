@@ -53,6 +53,7 @@ dependencies:
   connectivity_plus: ^6.0.5
   share_plus: ^10.0.0
   path_provider: ^2.1.0
+  cloud_functions: ^6.5.1
 flutter_launcher_icons:
   android: true
   ios: true

@@ -4,6 +4,9 @@ import 'package:flutter/material.dart';
 
 import '../../services/portal_identity.dart';
 import '../dashboard/dashboard_screen.dart';
+import '../teacher/teacher_dashboard_screen.dart';
+import '../teacher/teacher_password_gate.dart';
+import '../student/student_account_gate.dart';
 
 /// Only this gate chooses Owner vs staff/student routes. A selected login tab
 /// never authorizes access to an owner or another institute's data.
@@ -91,72 +94,38 @@ class _ManagedGateState extends State<_ManagedGate> {
             message: 'Ask your coaching owner to activate or verify your account.',
           );
         }
-        return _PortalLanding(access: access);
+        if (access.role == PortalRole.teacher) {
+          final data = doc.data()!;
+          if (data['mustChangePassword'] != false || data['credentialChanging'] == true) {
+            return TeacherPasswordGate(key: ValueKey(widget.user.uid),
+              uid: widget.user.uid, loginId: access.loginId);
+          }
+          final classes = (data['classes'] is List
+              ? (data['classes'] as List).whereType<String>().toList() : <String>[]);
+          final subjects = (data['subjects'] is List
+              ? (data['subjects'] as List).whereType<String>().toList() : <String>[]);
+          final raw = data['permissions'];
+          final permissions = <String, bool>{
+            for (final key in ['viewStudents', 'manageAttendance', 'manageMarks', 'manageTimetable', 'sendNotifications'])
+              key: raw is Map && raw[key] == true,
+          };
+          return TeacherDashboardScreen(
+            key: ValueKey([widget.user.uid, access.ownerUid, ...classes, '|',
+              ...subjects, '|', ...permissions.values].join(':')),
+            uid: widget.user.uid,
+            name: data['name']?.toString() ?? 'Teacher',
+            classes: classes, subjects: subjects, permissions: permissions,
+          );
+        }
+        final studentData = doc.data()!;
+        final studentPermissions=studentData['studentPermissions'];
+        final studentFlags=['viewAttendance','viewMarks','viewFees','viewNotices','viewTimetable']
+            .map((k)=>studentPermissions is Map && studentPermissions[k]==true).join(':');
+        return StudentAccountGate(
+          key: ValueKey('${widget.user.uid}:${studentData['mustChangePassword']}:${studentData['tempExpiresAt']}:$studentFlags'),
+          uid: widget.user.uid, loginId: access.loginId,
+        );
       },
-    );
-  }
-}
-
-/// Task 1 intentionally displays only the validated identity. Actual portal
-/// records and write operations are added after backend permissions are ready.
-class _PortalLanding extends StatelessWidget {
-  final PortalAccess access;
-  const _PortalLanding({required this.access});
-
-  @override
-  Widget build(BuildContext context) {
-    final teacher = access.role == PortalRole.teacher;
-    final theme = Theme.of(context);
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(teacher ? 'Teacher Dashboard' : 'Student Dashboard'),
-        actions: [
-          IconButton(
-            tooltip: 'Sign out',
-            icon: const Icon(Icons.logout_rounded),
-            onPressed: () async {
-              await FirebaseAuth.instance.signOut();
-            },
-          ),
-        ],
-      ),
-      body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 440),
-              child: Card(
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      CircleAvatar(
-                        radius: 32,
-                        backgroundColor: theme.colorScheme.primary,
-                        child: Icon(teacher ? Icons.co_present_rounded : Icons.school_rounded,
-                            size: 30, color: Colors.white),
-                      ),
-                      const SizedBox(height: 16),
-                      Text(teacher ? 'Teacher account linked' : 'Student account linked',
-                          textAlign: TextAlign.center, style: theme.textTheme.titleLarge),
-                      const SizedBox(height: 8),
-                      SelectableText(access.loginId),
-                      const SizedBox(height: 12),
-                      const Text(
-                        'Account verified. Your assigned modules will be available after the next development tasks.',
-                        textAlign: TextAlign.center,
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
     );
   }
 }
@@ -196,3 +165,4 @@ class _AccessMessage extends StatelessWidget {
     );
   }
 }
+

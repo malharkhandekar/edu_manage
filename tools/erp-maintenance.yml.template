@@ -1,0 +1,30 @@
+# OPTIONAL: install only after staging security tests pass.
+# Copy to .github/workflows/erp-maintenance.yml on the DEFAULT branch.
+# Repository Actions secrets: ERP_MAINTENANCE_TOKEN, ERP_RENDER_URL.
+name: EduManage ERP maintenance
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '30 3-14 * * *'
+permissions: {}
+concurrency:
+  group: edumanage-erp-maintenance
+  cancel-in-progress: false
+jobs:
+  maintain:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Run protected reminders and account repair
+        env:
+          ERP_RENDER_URL: ${{ secrets.ERP_RENDER_URL }}
+          ERP_MAINTENANCE_TOKEN: ${{ secrets.ERP_MAINTENANCE_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$ERP_RENDER_URL" =~ ^https://[a-z0-9-]+\.onrender\.com$ ]]
+          [[ ${#ERP_MAINTENANCE_TOKEN} -ge 32 ]]
+          curl --fail --silent --show-error --max-time 120 "$ERP_RENDER_URL/healthz" >/dev/null
+          curl --fail --silent --show-error --max-time 650 -X POST \
+            --header "Authorization: Bearer $ERP_MAINTENANCE_TOKEN" \
+            "$ERP_RENDER_URL/internal/maintenance" >/dev/null

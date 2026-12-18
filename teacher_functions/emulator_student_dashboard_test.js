@@ -1,0 +1,94 @@
+'use strict';
+// Local demo only. Creates unique dummy accounts and data, never live Firebase.
+const assert=require('node:assert/strict');
+const crypto=require('node:crypto');
+process.env.GCLOUD_PROJECT='demo-edumanage';
+process.env.FIREBASE_AUTH_EMULATOR_HOST='127.0.0.1:9099';
+process.env.FIRESTORE_EMULATOR_HOST='127.0.0.1:8080';
+const {initializeApp}=require('firebase-admin/app');
+const {getAuth}=require('firebase-admin/auth');
+const {getFirestore,Timestamp}=require('firebase-admin/firestore');
+const {emailFor}=require('./student_identity');
+const projectId='demo-edumanage';
+initializeApp({projectId});
+const auth=getAuth(),db=getFirestore();
+const functions='http://127.0.0.1:5001/'+projectId+'/asia-south1/';
+const loginUrl='http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=demo-key';
+const rest='http://127.0.0.1:8080/v1/projects/'+projectId+'/databases/(default)/documents/';
+async function login(email,password){
+ const r=await fetch(loginUrl,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email,password,returnSecureToken:true})});
+ const j=await r.json();assert.ok(r.ok,'Demo login failed');return j.idToken;
+}
+async function call(name,token,data,expected){
+ const r=await fetch(functions+name,{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+token},body:JSON.stringify({data})});
+ const j=await r.json();
+ if(expected){assert.ok(expected.includes(j.error?.status),name+' expected denial, got '+j.error?.status);return;}
+ assert.ok(r.ok&&!j.error,name+': '+(j.error?.message??r.status));return j.result;
+}
+async function run(){
+ const tag=crypto.randomBytes(6).toString('hex'),password=crypto.randomBytes(18).toString('base64url');
+ const email='dash-'+tag+'@example.test',u=await auth.createUser({email,password});
+ const otherEmail='dash-other-'+tag+'@example.test',other=await auth.createUser({email:otherEmail,password});
+ const root=db.collection('users').doc(u.uid);
+ await root.set({uid:u.uid,role:'admin',coachingName:'Demo Dashboard '+tag});
+ await db.collection('users').doc(other.uid).set({uid:other.uid,role:'admin',coachingName:'Other Institute'});
+ const ownerToken=await login(email,password),otherToken=await login(otherEmail,password);
+ const sid='demo-student-a',sid2='demo-student-b';
+ const seed={class:'Class 1',subjects:['Math'],roll:1};
+ await root.collection('students').doc(sid).set({...seed,name:'Demo A',fees:10000,phone:'private'});
+ await root.collection('students').doc(sid2).set({...seed,name:'Demo B',fees:20000});
+ const a=await call('eduCreateStudentAccount',ownerToken,{studentId:sid});
+ assert.match(a.password,/^0001-\d{10}$/);
+ const b=await call('eduCreateStudentAccount',ownerToken,{studentId:sid2});
+ const tokenA=await login(emailFor(a.loginId),a.password),tokenB=await login(emailFor(b.loginId),b.password);
+ const flags={viewAttendance:true,viewMarks:true,viewFees:true,viewNotices:true};
+ const month={month:'2026-12'};
+ await call('eduSetStudentPermissions',otherToken,{studentId:sid,permissions:flags},['PERMISSION_DENIED']);
+ await call('eduSetStudentPermissions',tokenA,{studentId:sid,permissions:flags},['PERMISSION_DENIED']);
+ await call('eduSetStudentPermissions',ownerToken,{studentId:sid,permissions:flags});
+ await call('eduStudentDashboard',tokenA,month,['FAILED_PRECONDITION']);
+ const pw1='PurpleKiteRiver'+tag;
+ await call('eduStudentChangePassword',tokenA,{newPassword:pw1});
+ await new Promise(r=>setTimeout(r,2100));
+ let tok=await login(emailFor(a.loginId),pw1);
+ const pw2='GreenCloudMountain'+tag;
+ await call('eduStudentChangePassword',tok,{newPassword:pw2});
+ await new Promise(r=>setTimeout(r,2100));
+ tok=await login(emailFor(a.loginId),pw2);
+ const pwB='YellowKiteForest'+tag;
+ await call('eduStudentChangePassword',tokenB,{newPassword:pwB});
+ await new Promise(r=>setTimeout(r,2100));
+ const tokB=await login(emailFor(b.loginId),pwB);
+ const base={studentId:sid,userId:u.uid,class:'Class 1',subject:'Math'};
+ const foreign={...base,studentId:sid2};
+ await root.collection('attendance').doc('a1').set({...base,dateStr:'2026-12-01',status:'Present'});
+ await root.collection('attendance').doc('a2').set({...base,dateStr:'2026-12-02',status:'Absent'});
+ await root.collection('attendance').doc('b1').set({...foreign,dateStr:'2026-12-01',status:'Present'});
+ await root.collection('marks').doc('a1').set({...base,examName:'Unit 1',marks:80,totalMarks:100,date:Timestamp.now(),phone:'secret'});
+ await root.collection('marks').doc('b1').set({...foreign,examName:'Unit 2',marks:99,totalMarks:100,date:Timestamp.now()});
+ await root.collection('fees').doc('a1').set({...base,month:12,year:2026,paidAmount:3000});
+ await root.collection('fees').doc('b1').set({...foreign,month:12,year:2026,paidAmount:15000});
+ let data=await call('eduStudentDashboard',tok,month);
+ assert.equal(data.attendance.total,2);assert.equal(data.attendance.percentage,50);
+ assert.equal(data.marks.count,1);assert.equal(data.marks.rows[0].phone,undefined);
+ assert.equal(data.fees.total,10000);assert.equal(data.fees.pending,7000);assert.equal(data.phone,undefined);
+ await call('eduStudentDashboard',tok,{...month,studentId:sid2},['INVALID_ARGUMENT']);
+ const direct=await fetch(rest+'users/'+u.uid+'/students/'+sid2,{headers:{authorization:'Bearer '+tok}});
+ assert.equal(direct.status,403);
+ const bView=await call('eduStudentDashboard',tokB,month);
+ assert.equal(bView.attendance,undefined);assert.equal(bView.fees,undefined);
+ const noticeId=db.collection('portal_internal').doc().id;
+ await call('eduSendStudentNotice',tok,{studentId:sid,kind:'notice',message:'Forbidden',requestId:noticeId},['PERMISSION_DENIED']);
+ await call('eduSendStudentNotice',ownerToken,{studentId:sid,kind:'notice',message:'Class test tomorrow',requestId:noticeId});
+ await call('eduSendStudentNotice',ownerToken,{studentId:sid,kind:'notice',message:'Class test tomorrow',requestId:noticeId});
+ await call('eduSendStudentNotice',ownerToken,{studentId:sid,kind:'feeReminder',requestId:db.collection('portal_internal').doc().id});
+ data=await call('eduStudentDashboard',tok,month);
+ assert.equal(data.notices.length,2);assert.ok(data.notices.some(n=>n.message.includes('7000')));
+ await call('eduSetStudentPermissions',ownerToken,{studentId:sid,permissions:{...flags,viewFees:false}});
+ data=await call('eduStudentDashboard',tok,month);
+ assert.equal(data.fees,undefined);assert.equal(data.notices.length,1);
+ await call('eduSetStudentActive',ownerToken,{studentId:sid,active:false});
+ await call('eduStudentDashboard',tok,month,['PERMISSION_DENIED','UNAUTHENTICATED']);
+ console.log('PASS: password gate, owner-controlled permissions, student isolation, ledger consistency, notices, revocation and direct-read denial.');
+}
+run().catch(e=>{console.error(e.message);process.exitCode=1;}).finally(()=>db.terminate());

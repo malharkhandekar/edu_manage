@@ -3,6 +3,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_functions/cloud_functions.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 
 import 'firebase_options.dart';
@@ -13,13 +14,31 @@ import 'local/hive_service.dart';
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
+  const useEmulator = bool.fromEnvironment('ERP_EMULATOR');
   await Firebase.initializeApp(
-    options: DefaultFirebaseOptions.currentPlatform,
+    options: useEmulator
+        ? const FirebaseOptions(
+            apiKey: 'demo-api-key',
+            appId: '1:1234567890:web:1234567890abcdef',
+            messagingSenderId: '1234567890',
+            projectId: 'demo-edumanage',
+            authDomain: 'demo-edumanage.firebaseapp.com',
+          )
+        : DefaultFirebaseOptions.currentPlatform,
   );
 
   FirebaseFirestore.instance.settings = const Settings(
     persistenceEnabled: true,
   );
+
+  // All three services use a demo project and localhost when selected.
+  // Never mix a local Functions emulator with live Auth or Firestore.
+  if (useEmulator) {
+    await FirebaseAuth.instance.useAuthEmulator('localhost', 9099);
+    FirebaseFirestore.instance.useFirestoreEmulator('localhost', 8080);
+    FirebaseFunctions.instanceFor(region: 'asia-south1')
+        .useFunctionsEmulator('localhost', 5001);
+  }
 
   await Hive.initFlutter();
 

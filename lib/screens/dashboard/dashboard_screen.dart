@@ -8,6 +8,11 @@ import '../fees/fees_screen.dart';
 import '../marks/marks_screen.dart';
 import '../backup/backup_screen.dart';
 import '../profile/profile_screen.dart';
+import '../teacher/manage_teachers_screen.dart';
+import '../student/manage_student_accounts_screen.dart';
+import '../erp/timetable_screen.dart';
+import '../erp/announcements_screen.dart';
+import '../erp/fee_reminders_screen.dart';
 import '../../services/user_services.dart';
 import '../../local/hive_service.dart';
 
@@ -294,6 +299,46 @@ class _DashboardScreenState extends State<DashboardScreen>
       "iconColor": const Color(0xFFD97706),
       "iconBg": const Color(0xFFFFFBEB),
       "onTap": () => _navigate(const MarksScreen()),
+    },
+    {
+      "title": "Student Accounts",
+      "subtitle": "Generate login IDs",
+      "icon": Icons.badge_rounded,
+      "iconColor": const Color(0xFF2563EB),
+      "iconBg": const Color(0xFFEFF6FF),
+      "onTap": () => _navigate(const ManageStudentAccountsScreen()),
+    },
+    {
+      "title": "Teachers",
+      "subtitle": "Accounts & assigned classes",
+      "icon": Icons.co_present_rounded,
+      "iconColor": const Color(0xFF2563EB),
+      "iconBg": const Color(0xFFEFF6FF),
+      "onTap": () => _navigate(const ManageTeachersScreen()),
+    },
+    {
+      "title": "Timetable",
+      "subtitle": "Weekly class schedule",
+      "icon": Icons.calendar_month_rounded,
+      "iconColor": const Color(0xFF6C63FF),
+      "iconBg": const Color(0xFFEEEDFE),
+      "onTap": () => _navigate(const TimetableScreen()),
+    },
+    {
+      "title": "Announcements",
+      "subtitle": "Class & student messages",
+      "icon": Icons.campaign_rounded,
+      "iconColor": const Color(0xFF2563EB),
+      "iconBg": const Color(0xFFEFF6FF),
+      "onTap": () => _navigate(const AnnouncementsScreen()),
+    },
+    {
+      "title": "Fee Reminders",
+      "subtitle": "Automatic balance notices",
+      "icon": Icons.notifications_active_outlined,
+      "iconColor": const Color(0xFFD97706),
+      "iconBg": const Color(0xFFFFFBEB),
+      "onTap": () => _navigate(const FeeRemindersScreen()),
     },
   ];
 

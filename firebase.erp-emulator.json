@@ -1,0 +1,29 @@
+{
+  "functions": [
+    {
+      "source": "teacher_functions",
+      "codebase": "erp-accounts",
+      "runtime": "nodejs22"
+    }
+  ],
+  "firestore": {
+    "rules": "firestore.erp-production.rules",
+    "indexes": "firestore.erp-indexes.json"
+  },
+  "emulators": {
+    "auth": {
+      "port": 9099
+    },
+    "firestore": {
+      "port": 8080
+    },
+    "functions": {
+      "port": 5001
+    },
+    "ui": {
+      "enabled": true,
+      "port": 4000
+    },
+    "singleProjectMode": true
+  }
+}

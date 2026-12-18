@@ -46,4 +46,15 @@ void main() {
     expect(access?.role, PortalRole.student);
     expect(access?.studentId, 'existing-student-document');
   });
+
+  test('friendly student ID is case insensitive and accepts optional .com', () {
+    const alias='malhar.0001@MA';
+    const internal='s.malhar.0001.ma@login.edumanage.invalid';
+    expect(PortalIdentity.emailForId('MALHAR.0001@ma.COM', PortalRole.student), internal);
+    expect(PortalIdentity.emailForId(alias, PortalRole.student), internal);
+    expect(PortalIdentity.idForEmail(internal),alias);
+    expect(PortalIdentity.emailForId(alias, PortalRole.teacher),isNull);
+    expect(PortalIdentity.emailForId(alias, PortalRole.owner),isNull);
+    expect(PortalIdentity.emailForId('malhar.1@MA', PortalRole.student),isNull);
+  });
 }
