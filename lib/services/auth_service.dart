@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:google_sign_in/google_sign_in.dart';
+import 'portal_identity.dart';
 
 class AuthService {
   final FirebaseAuth _auth = FirebaseAuth.instance;
@@ -20,6 +21,9 @@ class AuthService {
     required String coachingName,
     required String phone,
   }) async {
+    if (PortalIdentity.isManagedEmail(email)) {
+      return {'success': false, 'message': 'Teacher and student accounts must be created by the coaching owner.'};
+    }
     try {
       UserCredential credential = await _auth.createUserWithEmailAndPassword(
         email: email.trim(),
@@ -67,6 +71,9 @@ class AuthService {
     required String email,
     required String password,
   }) async {
+    if (PortalIdentity.isManagedEmail(email)) {
+      return {'success': false, 'message': 'Choose Teacher or Student and enter your assigned ID.'};
+    }
     try {
       UserCredential credential = await _auth.signInWithEmailAndPassword(
         email: email.trim(),
@@ -83,6 +90,32 @@ class AuthService {
     } catch (e) {
       print('UNKNOWN ERROR (login): $e');
       return {'success': false, 'message': 'Something went wrong. Please try again.'};
+    }
+  }
+
+  /// An assigned ID is a login identifier, not an authorization grant.
+  /// The RoleGate verifies the corresponding backend membership separately.
+  Future<Map<String, dynamic>> loginManaged({
+    required String id,
+    required String password,
+    required PortalRole role,
+  }) async {
+    final email = PortalIdentity.emailForId(id, role);
+    if (email == null) {
+      return {'success': false, 'message': 'Enter your valid assigned ID.'};
+    }
+    try {
+      final credential = await _auth.signInWithEmailAndPassword(
+        email: email, password: password,
+      );
+      if (credential.user == null) {
+        return {'success': false, 'message': 'Login failed. Please try again.'};
+      }
+      return {'success': true, 'user': credential.user};
+    } on FirebaseAuthException catch (e) {
+      return {'success': false, 'message': _authErrorMessage(e.code)};
+    } catch (_) {
+      return {'success': false, 'message': 'Unable to sign in. Please try again.'};
     }
   }
 
@@ -143,6 +176,9 @@ class AuthService {
 
   /// Send password reset email
   Future<Map<String, dynamic>> sendPasswordResetEmail(String email) async {
+    if (PortalIdentity.isManagedEmail(email)) {
+      return {'success': false, 'message': 'Contact your coaching owner to reset your assigned account.'};
+    }
     try {
       await _auth.sendPasswordResetEmail(email: email.trim());
       return {'success': true, 'message': 'Password reset email sent.'};

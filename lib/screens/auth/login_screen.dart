@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../services/auth_service.dart';
-import '../dashboard/dashboard_screen.dart';
+import '../../services/portal_identity.dart';
 import 'signup_screen.dart';
 import 'forgot_password_screen.dart';
 
@@ -18,6 +18,10 @@ class _LoginScreenState extends State<LoginScreen>
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
   final AuthService _authService = AuthService();
+
+  PortalRole _role = PortalRole.owner;
+  bool get _isOwner => _role == PortalRole.owner;
+  bool get _busy => _loading || _googleLoading;
 
   bool _loading = false;
   bool _googleLoading = false;
@@ -78,29 +82,32 @@ class _LoginScreenState extends State<LoginScreen>
   }
 
   Future<void> _login() async {
-    if (!_formKey.currentState!.validate()) return;
+    if (_busy || !_formKey.currentState!.validate()) return;
     HapticFeedback.lightImpact();
     setState(() => _loading = true);
 
-    final result = await _authService.login(
-      email: _emailController.text.trim(),
-      password: _passwordController.text,
-    );
+    final result = _isOwner
+        ? await _authService.login(
+            email: _emailController.text.trim(),
+            password: _passwordController.text,
+          )
+        : await _authService.loginManaged(
+            id: _emailController.text,
+            password: _passwordController.text,
+            role: _role,
+          );
 
     if (!mounted) return;
     setState(() => _loading = false);
 
-    if (result['success']) {
-      Navigator.pushReplacement(
-        context,
-        MaterialPageRoute(builder: (_) => const DashboardScreen()),
-      );
-    } else {
+    // AuthWrapper is the only route authority; no direct dashboard navigation.
+    if (result['success'] != true) {
       _showError(result['message'] ?? 'Login failed');
     }
   }
 
   Future<void> _signInWithGoogle() async {
+    if (_busy || !_isOwner) return;
     HapticFeedback.lightImpact();
     setState(() => _googleLoading = true);
 
@@ -109,12 +116,7 @@ class _LoginScreenState extends State<LoginScreen>
     if (!mounted) return;
     setState(() => _googleLoading = false);
 
-    if (result['success']) {
-      Navigator.pushReplacement(
-        context,
-        MaterialPageRoute(builder: (_) => const DashboardScreen()),
-      );
-    } else {
+    if (result['success'] != true) {
       _showError(result['message'] ?? 'Google sign-in failed');
     }
   }
@@ -311,23 +313,59 @@ class _LoginScreenState extends State<LoginScreen>
 
                                   const SizedBox(height: 28),
 
-                                  // Email
-                                  _buildLabel("Email"),
+                                  _buildLabel("Sign in as"),
+                                  const SizedBox(height: 8),
+                                  Wrap(
+                                    spacing: 8,
+                                    runSpacing: 4,
+                                    children: [
+                                      for (final role in PortalRole.values)
+                                        ChoiceChip(
+                                          label: Text(
+                                            role == PortalRole.owner ? 'Owner' :
+                                            role == PortalRole.teacher ? 'Teacher' : 'Student',
+                                          ),
+                                          selected: _role == role,
+                                          selectedColor: const Color(0xFF6C63FF),
+                                          backgroundColor: const Color(0xFF232338),
+                                          disabledColor: const Color(0xFF232338),
+                                          labelStyle: TextStyle(
+                                            color: _role == role ? Colors.white : Colors.white70,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                          onSelected: _busy ? null : (_) {
+                                            if (role == _role) return;
+                                            setState(() {
+                                              _role = role;
+                                              _emailController.clear();
+                                              _passwordController.clear();
+                                            });
+                                          },
+                                        ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 20),
+
+                                  _buildLabel(_isOwner ? "Email" :
+                                      _role == PortalRole.teacher ? "Teacher ID" : "Student ID"),
                                   const SizedBox(height: 8),
                                   _buildField(
                                     controller: _emailController,
-                                    hint: "you@example.com",
-                                    icon: Icons.email_outlined,
-                                    keyboardType:
-                                    TextInputType.emailAddress,
+                                    hint: _isOwner ? "you@example.com" :
+                                        _role == PortalRole.teacher ? "EDU-T-XXXXXXXXXXXX" : "EDU-S-XXXXXXXXXXXX",
+                                    icon: _isOwner ? Icons.email_outlined : Icons.badge_outlined,
+                                    keyboardType: _isOwner ? TextInputType.emailAddress : TextInputType.text,
                                     validator: (v) {
-                                      if (v == null ||
-                                          v.trim().isEmpty) {
-                                        return 'Email is required';
+                                      final value = v?.trim() ?? '';
+                                      if (!_isOwner) {
+                                        return PortalIdentity.emailForId(value, _role) == null
+                                            ? 'Enter your assigned ID' : null;
                                       }
-                                      if (!RegExp(
-                                          r'^[\w-.]+@([\w-]+\.)+[\w]{2,4}')
-                                          .hasMatch(v.trim())) {
+                                      if (value.isEmpty) return 'Email is required';
+                                      if (PortalIdentity.isManagedEmail(value)) {
+                                        return 'Select Teacher or Student and enter your ID';
+                                      }
+                                      if (!RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(value)) {
                                         return 'Enter a valid email';
                                       }
                                       return null;
@@ -369,8 +407,8 @@ class _LoginScreenState extends State<LoginScreen>
 
                                   const SizedBox(height: 10),
 
-                                  // Forgot password
-                                  Align(
+                                  // Only owners can reset by email.
+                                  if (_isOwner) Align(
                                     alignment: Alignment.centerRight,
                                     child: GestureDetector(
                                       onTap: () => Navigator.push(
@@ -390,6 +428,10 @@ class _LoginScreenState extends State<LoginScreen>
                                     ),
                                   ),
 
+                                  if (!_isOwner)
+                                    const Text('Forgot your password? Contact your coaching owner.',
+                                        style: TextStyle(color: Colors.white54, fontSize: 12)),
+
                                   const SizedBox(height: 28),
 
                                   // Login button
@@ -399,6 +441,7 @@ class _LoginScreenState extends State<LoginScreen>
                                     onTap: _login,
                                   ),
 
+                                  if (_isOwner) ...[
                                   const SizedBox(height: 20),
 
                                   // Divider
@@ -471,6 +514,7 @@ class _LoginScreenState extends State<LoginScreen>
                                       ],
                                     ),
                                   ),
+                                  ],
                                 ],
                               ),
                             ),

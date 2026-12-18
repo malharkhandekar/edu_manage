@@ -7,7 +7,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 
 import 'firebase_options.dart';
 import 'screens/auth/login_screen.dart';
-import 'screens/dashboard/dashboard_screen.dart';
+import 'screens/auth/role_gate.dart';
 import 'local/hive_service.dart';
 
 void main() async {
@@ -162,7 +162,11 @@ class AuthWrapper extends StatelessWidget {
         }
 
         if (snapshot.hasData && snapshot.data != null) {
-          return DashboardScreen(onThemeChanged: onThemeChanged);
+          return RoleGate(
+            key: ValueKey(snapshot.data!.uid),
+            user: snapshot.data!,
+            onThemeChanged: onThemeChanged,
+          );
         }
 
         return const LoginScreen();

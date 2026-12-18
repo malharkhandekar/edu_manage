@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../services/auth_service.dart';
-import '../dashboard/dashboard_screen.dart';
+import '../../services/portal_identity.dart';
 
 class SignupScreen extends StatefulWidget {
   const SignupScreen({super.key});
@@ -123,10 +123,8 @@ class _SignupScreenState extends State<SignupScreen>
               borderRadius: BorderRadius.circular(14)),
         ),
       );
-      Navigator.pushReplacement(
-        context,
-        MaterialPageRoute(builder: (_) => const DashboardScreen()),
-      );
+      // The root AuthWrapper chooses the authenticated route.
+      Navigator.of(context).popUntil((route) => route.isFirst);
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -458,6 +456,9 @@ class _SignupScreenState extends State<SignupScreen>
                                             if (v == null ||
                                                 v.trim().isEmpty) {
                                               return 'Email is required';
+                                            }
+                                            if (PortalIdentity.isManagedEmail(v)) {
+                                              return 'Use your own email for an owner account';
                                             }
                                             if (!RegExp(
                                                 r'^[\w-.]+@([\w-]+\.)+[\w]{2,4}')

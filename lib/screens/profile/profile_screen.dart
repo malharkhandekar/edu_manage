@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
-import '../auth/login_screen.dart';
 import '../profile/privacy_policy_screen.dart';
 import '../../services/user_services.dart';
 
@@ -484,11 +483,9 @@ class _ProfileScreenState extends State<ProfileScreen>
 
     await FirebaseAuth.instance.signOut();
 
+    // Do not replace the root AuthWrapper. It observes sign-out and shows login.
     if (!mounted) return;
-    Navigator.of(context).pushAndRemoveUntil(
-      MaterialPageRoute(builder: (_) => const LoginScreen()),
-          (route) => false,
-    );
+    Navigator.of(context).popUntil((route) => route.isFirst);
   }
 
   Widget _tile({
