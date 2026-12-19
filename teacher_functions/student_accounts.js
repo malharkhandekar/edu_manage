@@ -5,7 +5,7 @@ const A=require('./account_security');
 const D=require('./student_dashboard_logic');
 const Day5=require('./erp_day5');
 const {Timestamp}=require('firebase-admin/firestore');
-const {CLASSES}=require('./validation');
+const C=require('./institute_catalog');
 
 module.exports=function register({onCall,onDocumentWritten,HttpsError,opts,db,auth,requireOwner,failValidation,maintenanceHooks}){
   const error=(code,msg)=>new HttpsError(code,msg);
@@ -118,7 +118,7 @@ module.exports=function register({onCall,onDocumentWritten,HttpsError,opts,db,au
 
   const eduListStudentAccounts=onCall(opts,async request=>{
     const owner=await requireOwner(request), cls=request.data?.className;
-    if(!CLASSES.includes(cls))throw error('invalid-argument','Choose a valid class.');
+    if(!(await C.load(db,owner)).classes.includes(cls))throw error('invalid-argument','Choose a valid class.');
     const [students,settings]=await Promise.all([
       ownerRef(owner).collection('students').where('class','==',cls).limit(201).get(),configRef(owner).get()]);
     if(students.size>200)throw error('resource-exhausted','Class exceeds the 200-student pilot limit.');
@@ -213,6 +213,11 @@ module.exports=function register({onCall,onDocumentWritten,HttpsError,opts,db,au
     });
   });
 
+  const eduStudentBranding=onCall(opts,async request=>{
+    const t=await self(request);
+    if(t.m.mustChangePassword!==false)throw error('failed-precondition','Change the temporary password first.');
+    return C.branding(db,t.owner);
+  });
   const eduStudentIdentity=onCall(opts,async request=>{
     const t=await self(request);
     return {loginId:t.m.loginId,prn:t.m.prn,name:String(t.student.name??''),
@@ -418,7 +423,7 @@ module.exports=function register({onCall,onDocumentWritten,HttpsError,opts,db,au
     // serialize against provisioning/reset/activation.
     await archiveAccount(event.params.ownerUid,event.params.studentId,true);
   });
-  return {eduListStudentAccounts,eduCreateStudentAccount,eduResetStudentPassword,
+  return {eduStudentBranding,eduListStudentAccounts,eduCreateStudentAccount,eduResetStudentPassword,
     eduSetStudentActive,eduStudentIdentity,eduStudentChangePassword,eduSetStudentPermissions,
     eduStudentDashboard,eduSendStudentNotice,eduArchiveStudentLogin,eduRepairStudentLogins,eduReconcileStudentAccount};
 };

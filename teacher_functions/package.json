@@ -7,7 +7,7 @@
     "node": "22"
   },
   "scripts": {
-    "test": "node --test validation.test.js portal_policy.test.js student_identity.test.js student_dashboard_logic.test.js account_security.test.js erp_day5_logic.test.js backup_logic.test.js reminder_queue.test.js render_http.test.js",
+    "test": "node --test validation.test.js portal_policy.test.js student_identity.test.js student_dashboard_logic.test.js account_security.test.js erp_day5_logic.test.js backup_logic.test.js reminder_queue.test.js render_http.test.js institute_business_logic.test.js",
     "check": "node --check index.js && node --check teacher_portal.js && node --check portal_policy.js && node --check student_accounts.js && node --check student_identity.js && node --check student_dashboard_logic.js && node --check account_security.js && node --check emulator_security_test.js && node --check erp_day5.js && node --check erp_day5_logic.js && node --check emulator_day5_test.js && node --check erp_backup.js && node --check backup_logic.js && node --check emulator_day6_test.js && node --check functions_core.js && node --check render_server.js && node --check render_http.js && node --check render_maintenance.js && node --check reminder_queue.js && node --check render_emulator_test.js && node --check render_http.test.js",
     "test:portal": "node emulator_portal_test.js",
     "test:student": "node emulator_student_test.js",
@@ -16,7 +16,8 @@
     "test:day5": "node emulator_day5_test.js",
     "test:day6": "node emulator_day6_test.js",
     "start": "node render_server.js",
-    "test:render": "node render_emulator_test.js"
+    "test:render": "node render_emulator_test.js",
+    "test:final-erp": "node emulator_final_upgrade_test.js"
   },
   "dependencies": {
     "firebase-admin": "^13.0.0",

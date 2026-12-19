@@ -3,6 +3,7 @@
 // existing role, permission, institute and session checks.
 const {createServer}=require('node:http');
 const {timingSafeEqual}=require('node:crypto');
+const {performance}=require('node:perf_hooks');
 const status={
   'cancelled':499,'unknown':500,'invalid-argument':400,'deadline-exceeded':504,
   'not-found':404,'already-exists':409,'permission-denied':403,'resource-exhausted':429,
@@ -44,7 +45,18 @@ function body(req){
     req.on('aborted',()=>reject(Error('aborted')));
   });
 }
-function createErpServer({handlers,verifyToken,HttpsError,maintenance,maintenanceToken,origins=[],verifyAppCheck}){
+// Only known transient verifier failures are reported as unavailable. Unknown,
+ // invalid, revoked and disabled identities continue to fail closed.
+const transientVerificationCodes=new Set([
+  'app/network-error','app/network-timeout','auth/internal-error',
+  'auth/too-many-requests','auth/quota-exceeded','ETIMEDOUT','ECONNRESET',
+  'EAI_AGAIN','ECONNREFUSED','UNAVAILABLE','DEADLINE_EXCEEDED'
+]);
+function verificationUnavailable(e){
+  return transientVerificationCodes.has(e?.code) || e?.code===14 || e?.code===4;
+}
+function createErpServer({handlers,verifyToken,HttpsError,maintenance,maintenanceToken,origins=[],verifyAppCheck,
+  logRequest=event=>console.info(JSON.stringify(event))}){
   // Pilot-level concurrency and per-identity throttles, not a durable DDoS shield.
   let active=0,maintaining=false;
   const buckets=new Map();
@@ -81,6 +93,14 @@ function createErpServer({handlers,verifyToken,HttpsError,maintenance,maintenanc
       return;
     }
     if(!handler){error(res,'not-found','ERP endpoint not found.');return;}
+    const started=performance.now();
+    let verificationMs=null,handlerMs=null,stage='validation';
+    // Log only registered route name, status, stage and elapsed times. Never
+    // include identity, request body, headers, credentials, or raw error text.
+    res.once('finish',()=>{
+      try{logRequest({event:'erp_request',route:match[1],status:res.statusCode,
+        stage,ms:Math.round(performance.now()-started),verificationMs,handlerMs});}catch(_){}
+    });
     if(req.method!=='POST'){error(res,'invalid-argument','Use POST.');return;}
     if(!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type']??'')){
       error(res,'invalid-argument','JSON required.');return;
@@ -91,15 +111,30 @@ function createErpServer({handlers,verifyToken,HttpsError,maintenance,maintenanc
     active++;
     try{
       let token,app;
+      stage='auth';
+      const verificationStarted=performance.now();
       try{
         token=await verifyToken(auth[1]);
         if(!token||typeof token.uid!=='string'||!token.uid)throw Error('identity');
         if(verifyAppCheck)app=await verifyAppCheck(req.headers['x-firebase-appcheck']);
-      }catch(_){error(res,'unauthenticated','Session is invalid or expired. Sign in again.');return;}
+      }catch(e){
+        if(verificationUnavailable(e)){
+          error(res,'unavailable','Login verification is temporarily unavailable. Please retry shortly.');
+        }else{
+          error(res,'unauthenticated','Session is invalid or expired. Sign in again.');
+        }
+        return;
+      }finally{verificationMs=Math.round(performance.now()-verificationStarted);}
       if(!allowed(token.uid)){res.setHeader('Retry-After','60');error(res,'resource-exhausted','Too many requests. Retry in one minute.');return;}
+      stage='body';
       let data;
       try{data=await body(req);}catch(e){error(res,e.message==='size'?'resource-exhausted':'invalid-argument','Invalid or oversized request.');return;}
-      const result=await handler({data,auth:{uid:token.uid,token},app,rawRequest:req});
+      stage='handler';
+      const handlerStarted=performance.now();
+      let result;
+      try{result=await handler({data,auth:{uid:token.uid,token},app,rawRequest:req});}
+      finally{handlerMs=Math.round(performance.now()-handlerStarted);}
+      stage='complete';
       send(res,200,{result:result??null});
     }catch(e){
       if(e instanceof HttpsError&&Object.hasOwn(status,e.code)){

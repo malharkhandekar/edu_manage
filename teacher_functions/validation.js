@@ -1,7 +1,7 @@
 'use strict';
 const crypto = require('node:crypto');
-const CLASSES = Array.from({length:10}, (_,i)=>`Class ${i+1}`);
-const SUBJECTS = ['English','Math','Science','Computer','Sanskrit'];
+const C=require('./institute_catalog');
+const {CLASSES,SUBJECTS}=C;
 const DOMAIN = 'login.edumanage.invalid';
 const MAX_ACCOUNTS = 20; // Pilot safety limit; real subscription limits are a later task.
 const normalizeArray = (a,allowed) => {
@@ -11,14 +11,14 @@ const normalizeArray = (a,allowed) => {
   }
   return [...new Set(a)].sort();
 };
-function validateCreate(data) {
+function validateCreate(data,catalog={classes:CLASSES,subjects:SUBJECTS}) {
   if (!data || typeof data.name !== 'string' || data.name.trim().length < 2 ||
       data.name.trim().length > 100 || typeof data.requestId !== 'string' ||
       !/^[a-zA-Z0-9]{20}$/.test(data.requestId)) {
     throw new Error('Enter a valid teacher name and request.');
   }
-  return {name:data.name.trim(), classes:normalizeArray(data.classes,CLASSES),
-    subjects:normalizeArray(data.subjects,SUBJECTS), requestId:data.requestId};
+  return {name:data.name.trim(), classes:normalizeArray(data.classes,catalog.classes),
+    subjects:normalizeArray(data.subjects,catalog.subjects), requestId:data.requestId};
 }
 function makeCredentials() {
   const loginId='EDU-T-'+crypto.randomBytes(6).toString('hex').toUpperCase();

@@ -1,6 +1,7 @@
 'use strict';
 const A=require('./account_security'), P=require('./erp_day5_logic'), S=require('./student_identity'), D=require('./student_dashboard_logic');
 const {Timestamp,FieldPath}=require('firebase-admin/firestore');
+const C=require('./institute_catalog');
 const Q=require('./reminder_queue'),{randomUUID}=require('node:crypto');
 const own=(db,uid)=>db.collection('users').doc(uid);
 const account=(db,uid,sid)=>db.collection('portal_internal').doc(uid).collection('student_accounts').doc(sid);
@@ -10,14 +11,14 @@ const slots=(db,uid)=>own(db,uid).collection('erp_timetable');
 const messages=(db,uid,key)=>own(db,uid).collection('erp_announcements').doc(key).collection('messages');
 
 async function studentTimetable(db,tx,owner,student){
-  if(!require('./validation').CLASSES.includes(student.class))return [];
+  if(!C.validLabel(student.class))return [];
   const snap=await tx.get(slots(db,owner).where('className','==',student.class).limit(P.MAX_SLOTS+1));
   if(snap.size>P.MAX_SLOTS)return null;
   return P.sortedSlots(snap.docs.map(d=>P.slotProjection(d.id,d.data()))
     .map(({teacherUid,version,...safe})=>safe));
 }
 async function studentAnnouncements(db,tx,owner,sid,student){
-  if(!require('./validation').CLASSES.includes(student.class))return [];
+  if(!C.validLabel(student.class))return [];
   const [group,direct]=await Promise.all([
     tx.get(messages(db,owner,P.audience(student.class,null)).orderBy('createdAt','desc').limit(50)),
     tx.get(messages(db,owner,P.audience(student.class,sid)).orderBy('createdAt','desc').limit(50)),
@@ -28,11 +29,13 @@ async function studentAnnouncements(db,tx,owner,sid,student){
 function register({onCall,onSchedule,HttpsError,opts,db,auth,requireOwner,failValidation}){
   const err=(code,msg)=>new HttpsError(code,msg);
   const deny=()=>err('permission-denied','This action is not permitted for your assigned class or account.');
-  async function actor(request,flag,className){
+  async function actor(request,flag,className,subject){
     if(!request.auth)throw err('unauthenticated','Sign in again.');
     const uid=request.auth.uid, u=await auth.getUser(uid);
     const m=(await member(db,uid).get()).data();
-    if(!m){await requireOwner(request);return {uid,owner:uid,role:'owner',token:request.auth.token,u};}
+    if(!m){await requireOwner(request);const cat=await C.load(db,uid);
+      if(!cat.classes.includes(className)||(subject&&!cat.subjects.includes(subject)))throw err('invalid-argument','Choose an institute batch and subject.');
+      return {uid,owner:uid,role:'owner',token:request.auth.token,u};}
     if(!A.freshSession(request.auth.token,u,m)||!P.teacherScope(m,uid,u.email,flag,className))throw deny();
     return {uid,owner:m.ownerUid,role:'teacher',classes:m.classes,subjects:m.subjects,flag,className,u,token:request.auth.token};
   }
@@ -54,7 +57,7 @@ function register({onCall,onSchedule,HttpsError,opts,db,auth,requireOwner,failVa
       .map(d=>({uid:d.id,name:String(d.data().name??'Teacher'),subjects:d.data().subjects??[]}));
   }
   const eduListTimetable=onCall(opts,async req=>{
-    const cls=failValidation(()=>P.cls(req.data?.className)), a=await actor(req,'manageTimetable',cls);
+    const cls=failValidation(()=>P.cls(req.data?.className,null)), a=await actor(req,'manageTimetable',cls);
     return db.runTransaction(async tx=>{
       const who=await verify(tx,a);
       const [list,instructors]=await Promise.all([tx.get(slots(db,a.owner).where('className','==',cls).limit(P.MAX_SLOTS+1)),teachers(tx,who,cls)]);
@@ -63,7 +66,7 @@ function register({onCall,onSchedule,HttpsError,opts,db,auth,requireOwner,failVa
     });
   });
   const eduSaveTimetable=onCall(opts,async req=>{
-    const v=failValidation(()=>P.slot(req.data)),a=await actor(req,'manageTimetable',v.className);
+    const v=failValidation(()=>P.slot(req.data,null)),a=await actor(req,'manageTimetable',v.className,v.subject);
     return db.runTransaction(async tx=>{
       const who=await verify(tx,a);
       const guard=own(db,a.owner).collection('erp_meta').doc('timetable_guard');
@@ -88,7 +91,7 @@ function register({onCall,onSchedule,HttpsError,opts,db,auth,requireOwner,failVa
     });
   });
   const eduDeleteTimetable=onCall(opts,async req=>{
-    const cls=failValidation(()=>P.cls(req.data?.className)), id=req.data?.id,version=req.data?.version;
+    const cls=failValidation(()=>P.cls(req.data?.className,null)), id=req.data?.id,version=req.data?.version;
     if(!P.id(id)||!Number.isSafeInteger(version))throw err('invalid-argument','Invalid slot.');
     const a=await actor(req,'manageTimetable',cls);
     return db.runTransaction(async tx=>{
@@ -101,7 +104,7 @@ function register({onCall,onSchedule,HttpsError,opts,db,auth,requireOwner,failVa
     });
   });
   const eduAnnouncementRoster=onCall(opts,async req=>{
-    const cls=failValidation(()=>P.cls(req.data?.className)),a=await actor(req,'sendNotifications',cls);
+    const cls=failValidation(()=>P.cls(req.data?.className,null)),a=await actor(req,'sendNotifications',cls);
     return db.runTransaction(async tx=>{
       await verify(tx,a);
       const snap=await tx.get(own(db,a.owner).collection('students').where('class','==',cls).limit(201));
@@ -110,7 +113,7 @@ function register({onCall,onSchedule,HttpsError,opts,db,auth,requireOwner,failVa
     });
   });
   const eduSendAnnouncement=onCall(opts,async req=>{
-    const v=failValidation(()=>P.announcement(req.data)),a=await actor(req,'sendNotifications',v.className);
+    const v=failValidation(()=>P.announcement(req.data,null)),a=await actor(req,'sendNotifications',v.className);
     return db.runTransaction(async tx=>{
       const who=await verify(tx,a);
       if(v.studentId){

@@ -5,16 +5,18 @@ class HttpsError extends Error {constructor(code,message){super(message);this.co
 test('callable HTTP contract, authentication, role boundaries and maintenance',async t=>{
   const secret='test-maintenance-only-not-a-production-secret';
   let effects=0,maintenanceCalls=0;
+  const requestLogs=[];
   const server=createErpServer({
     handlers:{eduEcho:async r=>({user:r.auth.uid,data:r.data}),
       eduOwner:async r=>{if(r.auth.token.role!=='owner')throw new HttpsError('permission-denied','Owner only.');effects++;return {saved:true};},
       eduFail:async()=>{throw Error('sensitive text');}},
     verifyToken:async token=>{
+      if(token==='network-secret'){const e=Error('do not log secret');e.code='app/network-error';throw e;}
       if(token==='owner')return {uid:'a',role:'owner'};
       if(token==='student')return {uid:'b',role:'student'};
       throw Error('invalid or revoked');
     },HttpsError,maintenance:async()=>{maintenanceCalls++;},maintenanceToken:secret,
-    origins:['https://example.test']
+    origins:['https://example.test'],logRequest:e=>requestLogs.push(e)
   });
   await new Promise(r=>server.listen(0,'127.0.0.1',r));
   t.after(()=>new Promise(r=>server.close(r)));
@@ -27,6 +29,10 @@ test('callable HTTP contract, authentication, role boundaries and maintenance',a
   assert.deepEqual((await req('/healthz',{method:'GET'})).data,{ok:true});
   assert.equal((await req('/api/eduEcho')).status,401);
   assert.equal((await req('/api/eduEcho',{token:'revoked'})).data.error.status,'UNAUTHENTICATED');
+  const transient=await req('/api/eduOwner',{token:'network-secret'});
+  assert.equal(transient.status,503);
+  assert.equal(transient.data.error.status,'UNAVAILABLE');
+  assert.equal(effects,0);
   const echo=await req('/api/eduEcho',{token:'student',body:'{"data":{"uid":"forged"}}'});
   assert.deepEqual(echo.data,{result:{user:'b',data:{uid:'forged'}}});
   assert.equal((await req('/api/eduOwner',{token:'student'})).status,403);
@@ -49,4 +55,9 @@ test('callable HTTP contract, authentication, role boundaries and maintenance',a
   assert.equal(maintenanceCalls,0);
   assert.equal((await req('/internal/maintenance',{token:secret})).status,200);
   assert.equal(maintenanceCalls,1);
+  assert.ok(requestLogs.some(x=>x.route==='eduOwner'&&x.status===503&&x.stage==='auth'));
+  assert.ok(requestLogs.some(x=>x.route==='eduOwner'&&x.status===200&&x.stage==='complete'&&typeof x.handlerMs==='number'));
+  assert.ok(!JSON.stringify(requestLogs).includes('network-secret'));
+  assert.ok(!JSON.stringify(requestLogs).includes('forged'));
+  assert.ok(!JSON.stringify(requestLogs).includes('do not log secret'));
 });

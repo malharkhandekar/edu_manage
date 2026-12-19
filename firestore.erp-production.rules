@@ -36,8 +36,11 @@ service cloud.firestore {
       }
       match /{collection}/{document} {
         // No wildcard that grants access to arbitrary server-owned collections.
-        allow read, write: if registeredOwner(uid) && collection in
+        allow read: if registeredOwner(uid) && collection in
           ['students','attendance','fees','marks','roll_counters','profile','backup_meta','backup_data'];
+        allow write: if registeredOwner(uid) && collection in
+          ['students','attendance','fees','marks','roll_counters','profile','backup_meta','backup_data']
+          && !(collection == 'profile' && document == 'institute_catalog');
       }
       match /sync_operations/{opId} {
         allow read, create: if registeredOwner(uid);

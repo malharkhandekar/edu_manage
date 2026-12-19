@@ -2,6 +2,7 @@
 const { Timestamp } = require('firebase-admin/firestore');
 const P = require('./portal_policy');
 const A = require('./account_security');
+const C=require('./institute_catalog');
 
 // Register against the same Admin SDK app and authorization helpers as Task 2.
 // All teacher academic data travels through these callable functions, not
@@ -37,8 +38,9 @@ module.exports = function register({onCall, HttpsError, opts, db, auth, withTeac
     return membership.ownerUid;
   }
   const eduSetTeacherPermissions = onCall(opts, async request => {
-    const settings = failValidation(() => P.validateSettings(request.data));
     return withTeacherLock(request, async t => {
+      const catalog=await C.load(db,t.ownerUid);
+      const settings=failValidation(()=>P.validateSettings(request.data,catalog));
       // Owner and membership copies change together, with all financial access denied.
       const batch = db.batch();
       batch.update(t.membershipRef, settings);
@@ -48,7 +50,7 @@ module.exports = function register({onCall, HttpsError, opts, db, auth, withTeac
     });
   });
   const eduTeacherLoad = onCall(opts, async request => {
-    const s = failValidation(() => P.learnerScope(request.data));
+    const s = failValidation(() => P.learnerScope(request.data,null));
     const who = await identity(request);
     return db.runTransaction(async tx => {
       const owner = await authorize(tx, who, s);
@@ -74,11 +76,16 @@ module.exports = function register({onCall, HttpsError, opts, db, auth, withTeac
     });
   });
   const eduTeacherSave = onCall(opts, async request => {
-    const s = failValidation(()=>P.learnerScope(request.data));
+    const s = failValidation(()=>P.learnerScope(request.data,null));
     const edits = failValidation(()=>P.validateEdits(request.data,s));
     const who=await identity(request);
     return db.runTransaction(async tx=>{
       const owner=await authorize(tx,who,s);
+      if(s.mode==='marks'){
+        const catalog=C.catalog((await tx.get(C.ref(db,owner))).data());
+        if(catalog.academicYear&&!s.examName.startsWith('['+catalog.academicYear+'] '))
+          throw error('failed-precondition','Academic year changed. Reopen the teacher portal before saving marks.');
+      }
       const students=await tx.getAll(...edits.map(e=>collection(owner,'students').doc(e.id)));
       const records=await tx.getAll(...edits.map(e=>recordRef(owner,e.id,s)));
       // Validate the current membership, current enrollment, record identity and

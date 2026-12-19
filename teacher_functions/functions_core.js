@@ -1,5 +1,6 @@
 'use strict';
 const A=require('./account_security');
+const C=require('./institute_catalog');
 const {FieldValue}=require('firebase-admin/firestore');
 const {validateCreate,makeCredentials,newPassword,isManaged,validateTeacherUid,MAX_ACCOUNTS,DOMAIN}=require('./validation');
 module.exports=function register({onCall,onDocumentWritten,onSchedule,HttpsError,db,auth,maintenanceHooks}){
@@ -37,7 +38,8 @@ const safeFailure=(error)=>{
 
 api.eduCreateTeacher=onCall(opts,async request=>{
   const uid=await requireOwner(request);
-  const input=failValidation(()=>validateCreate(request.data));
+  const catalog=await C.load(db,uid);
+  const input=failValidation(()=>validateCreate(request.data,catalog));
   const internal=INTERNAL(uid), opRef=internal.collection('create_requests').doc(input.requestId);
   const reservedUid=db.collection('portal_access').doc().id;
   const creds=makeCredentials();
@@ -226,6 +228,11 @@ async function teacherSelf(request){
     throw new HttpsError('failed-precondition','Temporary password expired. Ask your owner to reset it.');
   return {uid,ownerUid:m.ownerUid,membershipRef,teacherRef,data:m};
 }
+api.eduTeacherBranding=onCall(opts,async request=>{
+  const t=await teacherSelf(request);
+  if(t.data.mustChangePassword!==false)throw new HttpsError('failed-precondition','Change the temporary password first.');
+  return C.branding(db,t.ownerUid);
+});
 api.eduTeacherIdentity=onCall(opts,async request=>{
   const t=await teacherSelf(request);
   return {name:t.data.name,loginId:t.data.loginId,mustChangePassword:t.data.mustChangePassword!==false};
@@ -265,6 +272,8 @@ Object.assign(api,require('./erp_day5').register({
 
 // Day 6: owner-only versioned backups and non-destructive recovery.
 Object.assign(api,require('./erp_backup')({onCall,HttpsError,opts,db,requireOwner}));
+
+Object.assign(api,require('./institute_business')({onCall,HttpsError,opts,db,requireOwner,failValidation}));
 
 return api;
 };

@@ -1,5 +1,6 @@
 'use strict';
 const A=require('./account_security');
+const C=require('./institute_catalog');
 const { CLASSES, SUBJECTS, DOMAIN } = require('./validation');
 const REQUIRED_FLAGS = ['viewStudents', 'manageAttendance', 'manageMarks'];
 const FLAGS = [...REQUIRED_FLAGS,'manageTimetable','sendNotifications'];
@@ -15,13 +16,13 @@ function selection(value, allowed) {
       value.some(x => !allowed.includes(x))) fail('Choose valid assignments.');
   return [...new Set(value)];
 }
-function validateSettings(data) {
+function validateSettings(data,catalog={classes:CLASSES,subjects:SUBJECTS}) {
   const p = data?.permissions;
   if (!p || typeof p!=='object' || Array.isArray(p) ||
       REQUIRED_FLAGS.some(k => typeof p[k] !== 'boolean') ||
       Object.keys(p).some(k => !FLAGS.includes(k) || typeof p[k]!=='boolean')) fail('Invalid permission settings.');
   return {
-    classes: selection(data.classes, CLASSES), subjects: selection(data.subjects, SUBJECTS),
+    classes: selection(data.classes, catalog.classes), subjects: selection(data.subjects, catalog.subjects),
     permissions: {
       viewStudents: p.viewStudents, manageAttendance: p.manageAttendance,
       manageMarks: p.manageMarks, manageTimetable: p.manageTimetable===true, sendNotifications: p.sendNotifications===true,
@@ -29,12 +30,12 @@ function validateSettings(data) {
     }
   };
 }
-function learnerScope(data) {
-  if (!data || !Object.hasOwn(MODES, data.mode) || !CLASSES.includes(data.className))
+function learnerScope(data,catalog={classes:CLASSES,subjects:SUBJECTS}) {
+  if (!data || !Object.hasOwn(MODES, data.mode) || !C.allowedLabel(data.className,catalog?.classes??null))
     fail('Choose a valid class and module.');
   const mode = data.mode, className = data.className;
   if (mode === 'roster') return { mode, className };
-  if (!SUBJECTS.includes(data.subject)) fail('Choose an assigned subject.');
+  if (!C.allowedLabel(data.subject,catalog?.subjects??null)) fail('Choose an assigned subject.');
   const scope = { mode, className, subject: data.subject };
   if (mode === 'attendance') {
     const date = data.date;

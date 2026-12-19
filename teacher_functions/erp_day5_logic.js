@@ -1,5 +1,6 @@
 'use strict';
 const A=require('./account_security');
+const C=require('./institute_catalog');
 const {CLASSES,SUBJECTS,DOMAIN}=require('./validation');
 const DAYS=['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
 const MAX_SLOTS=500;
@@ -7,11 +8,11 @@ const fail=m=>{throw new Error(m);};
 const id=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,150}$/.test(v);
 const text=(v,min,max)=>typeof v==='string'&&v.trim().length>=min&&v.trim().length<=max&&!/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(v)?v.trim():fail('Invalid text.');
 const time=v=>typeof v==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(v);
-function cls(v){if(!CLASSES.includes(v))fail('Choose a valid class.');return v;}
-function slot(v){
+function cls(v,allowed=CLASSES){if(!C.allowedLabel(v,allowed))fail('Choose a valid class.');return v;}
+function slot(v,catalog={classes:CLASSES,subjects:SUBJECTS}){
   if(!v||!id(v.id)||!(v.version===null||Number.isSafeInteger(v.version)&&v.version>=1))fail('Invalid record version.');
-  cls(v.className);
-  if(!DAYS.includes(v.day)||!SUBJECTS.includes(v.subject)||!time(v.start)||!time(v.end)||v.start>=v.end)
+  cls(v.className,catalog?.classes??null);
+  if(!DAYS.includes(v.day)||!C.allowedLabel(v.subject,catalog?.subjects??null)||!time(v.start)||!time(v.end)||v.start>=v.end)
     fail('Choose a subject, weekday and valid start/end time.');
   if(v.teacherUid!==null&&!id(v.teacherUid))fail('Choose a valid teacher.');
   return {id:v.id,version:v.version,className:v.className,subject:v.subject,day:v.day,
@@ -32,13 +33,13 @@ function canEditSlot(actor,existing,next){
   return (!existing||(existing.teacherUid===actor.uid&&actor.classes.includes(existing.className)&&actor.subjects.includes(existing.subject)))&&
     (!next||(next.teacherUid===actor.uid&&actor.classes.includes(next.className)&&actor.subjects.includes(next.subject)));
 }
-function announcement(v){
+function announcement(v,catalog={classes:CLASSES}){
   if(!v||!id(v.requestId))fail('Invalid message request ID.');
-  const className=cls(v.className);
+  const className=cls(v.className,catalog?.classes??null);
   if(v.studentId!==null&&!id(v.studentId))fail('Select a valid student.');
   return {requestId:v.requestId,className,studentId:v.studentId,title:text(v.title,1,100),message:text(v.message,1,500)};
 }
-function audience(className,sid){return sid?'student_'+sid:'class_'+cls(className).replace(' ','_');}
+function audience(className,sid){return sid?'student_'+sid:'class_'+cls(className,null).replace(' ','_');}
 function slotProjection(idValue,d){
   return {id:idValue,version:d.version,className:d.className,subject:d.subject,
     day:d.day,start:d.start,end:d.end,teacherUid:d.teacherUid??null,teacherName:d.teacherName??'',room:d.room??''};
